@@ -152,7 +152,7 @@ import { CommentIcon, EmailIcon } from "@/components/icons/";
 import { useDevice } from "@/composables";
 import { useTicketChannel } from "@/composables/ticketChannel";
 import { useScreenSize } from "@/composables/screen";
-import { useShortcut } from "@/composables/shortcuts";
+import { useShortcut } from "@helpdesk/shared/shortcuts";
 import { showCommentBox, showEmailBox } from "@/pages/ticket/modalStates";
 import { onClickOutside } from "@vueuse/core";
 import { computed, nextTick, ref, watch } from "vue";

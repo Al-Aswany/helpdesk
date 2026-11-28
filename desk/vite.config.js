@@ -148,10 +148,17 @@ export default defineConfig(async ({ mode }) => {
         "vue",
         "vue-router",
         "frappe-ui",
+        // studio's NewTicketForm imports it from outside desk/
+        "@framework/ui",
         "dompurify",
         "reka-ui",
         "@tiptap/core",
         "@tiptap/pm",
+        // shared/ imports these from outside desk/
+        "@tiptap/extension-table",
+        "@tiptap/extension-text-align",
+        "@tiptap/extension-text-style",
+        "@tiptap/starter-kit",
         "prosemirror-state",
         "prosemirror-model",
         "prosemirror-transform",
@@ -161,6 +168,8 @@ export default defineConfig(async ({ mode }) => {
         "prosemirror-history",
         "prosemirror-gapcursor",
         "prosemirror-tables",
+        // shared/ imports it from outside desk/
+        "vuedraggable",
       ],
     },
     optimizeDeps: {
@@ -173,7 +182,7 @@ export default defineConfig(async ({ mode }) => {
         "lowlight",
         "interactjs",
       ],
-      exclude: ["frappe-ui", "@framework/ui"],
+      exclude: ["frappe-ui", "@framework/ui", "@helpdesk/shared"],
     },
   };
   return config;

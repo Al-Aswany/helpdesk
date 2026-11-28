@@ -57,13 +57,14 @@
 
 <script setup lang="ts">
 import ChannelIcon from "@/components/channel/ChannelIcon.vue";
-import { useShortcut } from "@/composables/shortcuts";
 import { sourceLabel, useTicketChannel } from "@/composables/ticketChannel";
 import { useTelephonyStore } from "@/stores/telephony";
 import { useUserStore } from "@/stores/user";
 import { TicketContactSymbol, TicketSymbol } from "@/types";
 import { __ } from "@/translation";
-import { copyToClipboard, openContact } from "@/utils";
+import { openContact } from "@/utils";
+import { useShortcut } from "@helpdesk/shared/shortcuts";
+import { copyToClipboard } from "@helpdesk/shared/utils";
 import { Avatar, Button, Tooltip } from "frappe-ui";
 import { storeToRefs } from "pinia";
 import { computed, inject, ref } from "vue";
