@@ -47,7 +47,6 @@ helpdesk.patches.set_default_customer_type
 helpdesk.patches.add_user_invitation_perms
 helpdesk.patches.enable_auto_set_customer_from_contact
 helpdesk.patches.show_customer_portal_permission_notice
-helpdesk.patches.set_persona_captured_for_existing_sites
 helpdesk.patches.set_default_portal_settings
 helpdesk.patches.backfill_priority_level
 helpdesk.patches.add_tag_custom_fields
@@ -63,3 +62,6 @@ helpdesk.patches.relabel_comment_search_index
 helpdesk.patches.mark_old_assignment_notifications_read
 helpdesk.patches.sync_customer_manager_roles
 helpdesk.patches.add_wait_for_customer
+helpdesk.patches.harden_hd_ticket_field_permissions
+helpdesk.patches.backfill_template_field_visible_to
+helpdesk.patches.show_ticket_field_permission_notice

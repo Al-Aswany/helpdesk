@@ -1,11 +1,12 @@
 import json
 from datetime import datetime
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.cache_manager import clear_doctype_map
 from frappe.core.doctype.communication.test_communication import create_email_account
+from frappe.permissions import rights
 
 from helpdesk.api import channel
 
@@ -20,10 +21,12 @@ except ImportError:  # frappe v15
 
 from frappe.utils import add_to_date, getdate, now_datetime
 
+from helpdesk.api.banners import BANNERS, dismiss_banner
 from helpdesk.api.dashboard import HelpdeskDashboard
 from helpdesk.api.settings.field_dependency import create_update_field_dependency
-from helpdesk.consts import DEFAULT_SLA
+from helpdesk.consts import DEFAULT_SLA, DEFAULT_TICKET_TEMPLATE
 from helpdesk.integrations.erpnext.utils import create_customer_field
+from helpdesk.integrations.frappe_cloud import TRIAL_DISMISSED_KEY, forget_trial
 from helpdesk.utils import get_customers, is_frappe_version
 
 if is_frappe_version("16", above=True):
@@ -187,6 +190,157 @@ def make_ticket(
     if save:
         ticket.insert(ignore_if_duplicate=True, ignore_permissions=True)
     return ticket
+
+
+def close_emailed_ticket(raised_by: str) -> str:
+    """Only a ticket that arrived by email is ever sent a feedback link."""
+    ticket = make_ticket(subject="Feedback flow", raised_by=raised_by)
+    frappe.db.set_value("HD Ticket", ticket.name, "via_customer_portal", 0)
+
+    doc = frappe.get_doc("HD Ticket", ticket.name)
+    doc.status = "Closed"
+    doc.save()
+    return doc.name
+
+
+def make_customer_ticket(case, raised_by: str, **values):
+    """A ticket raised by a customer, removed when the test ends."""
+    ticket = make_ticket(raised_by=raised_by, **values)
+    case.addCleanup(frappe.delete_doc, "HD Ticket", ticket.name, force=True)
+    return ticket
+
+
+def make_form_script(
+    case,
+    name: str,
+    body: str,
+    apply_to_customer_portal: bool = False,
+    apply_on_new_page: bool = False,
+):
+    """An enabled HD Ticket form script whose source carries `body`; removed when the test ends."""
+    frappe.delete_doc("HD Form Script", name, force=True, ignore_missing=True)
+    frappe.get_doc(
+        {
+            "doctype": "HD Form Script",
+            "name": name,
+            "dt": "HD Ticket",
+            "apply_to": "Form",
+            "enabled": 1,
+            "apply_to_customer_portal": int(apply_to_customer_portal),
+            "apply_on_new_page": int(apply_on_new_page),
+            "script": f"function setupForm() {{ return {{}} }} // {body}",
+        }
+    ).insert()
+    case.addCleanup(
+        frappe.delete_doc, "HD Form Script", name, force=True, ignore_missing=True
+    )
+
+
+def reply_from_the_portal(case, raised_by: str, status: str) -> str:
+    """The customer answers a ticket left at `status`; returns where it lands."""
+    ticket = make_customer_ticket(case, raised_by)
+    frappe.db.set_value("HD Ticket", ticket.name, "status", status)
+    frappe.set_user(raised_by)
+    frappe.get_doc("HD Ticket", ticket.name).create_communication_via_contact(
+        "it is happening again"
+    )
+    frappe.set_user("Administrator")
+    return frappe.db.get_value("HD Ticket", ticket.name, "status")
+
+
+def make_template(name: str, fields: list[dict]):
+    """Create an HD Ticket Template, replacing any leftover with the name."""
+    if frappe.db.exists("HD Ticket Template", name):
+        frappe.db.delete("HD Ticket", {"template": name})
+        frappe.delete_doc("HD Ticket Template", name, force=True)
+    return frappe.get_doc(
+        {"doctype": "HD Ticket Template", "template_name": name, "fields": fields}
+    ).insert()
+
+
+def other_priority(current: str) -> str:
+    """A priority different from `current`."""
+    return "Urgent" if current != "Urgent" else "Low"
+
+
+def default_template_rows() -> list[dict]:
+    """The Default template's rows as plain dicts, for restoring later."""
+    template = frappe.get_doc("HD Ticket Template", DEFAULT_TICKET_TEMPLATE)
+    # every column, so a column added later is restored too
+    return [
+        f.as_dict(no_default_fields=True, no_child_table_fields=True)
+        for f in template.fields
+    ]
+
+
+def set_default_template_rows(rows: list[dict]):
+    """Replace every row of the Default template; returns the saved template."""
+    template = frappe.get_doc("HD Ticket Template", DEFAULT_TICKET_TEMPLATE)
+    template.fields = []
+    for row in rows:
+        template.append("fields", row)
+    template.save()
+    return template
+
+
+def set_custom_field_permlevel(fieldname: str, permlevel: int):
+    frappe.db.set_value(
+        "Custom Field",
+        frappe.db.get_value(
+            "Custom Field", {"dt": "HD Ticket", "fieldname": fieldname}
+        ),
+        "permlevel",
+        permlevel,
+    )
+    frappe.clear_cache(doctype="HD Ticket")
+
+
+def get_custom_field_permlevel(fieldname: str) -> int:
+    return frappe.db.get_value(
+        "Custom Field", {"dt": "HD Ticket", "fieldname": fieldname}, "permlevel"
+    )
+
+
+def ticket_field_permlevel(fieldname: str) -> int:
+    """The live level, Customize Form overrides included."""
+    return frappe.get_meta("HD Ticket").get_field(fieldname).permlevel
+
+
+def set_default_template_visibility(fieldname: str, visible_to: str):
+    """Set who sees a field on the Default template; returns an undo for addCleanup."""
+    template = frappe.get_doc("HD Ticket Template", "Default")
+    row_keys = (
+        "fieldname",
+        "visible_to",
+        "editable_after_creation",
+        "required",
+        "placeholder",
+        "url_method",
+    )
+    original_rows = [{k: row.get(k) for k in row_keys} for row in template.fields]
+
+    row = next((r for r in template.fields if r.fieldname == fieldname), None)
+    if row:
+        row.visible_to = visible_to
+    else:
+        template.append("fields", {"fieldname": fieldname, "visible_to": visible_to})
+    template.save(ignore_permissions=True)
+
+    def undo():
+        doc = frappe.get_doc("HD Ticket Template", "Default")
+        doc.fields = []
+        for original in original_rows:
+            doc.append("fields", original)
+        doc.save(ignore_permissions=True)
+
+    return undo
+
+
+def get_customer_ticket(email: str):
+    """Make a ticket and return it as the customer `email` sees it."""
+    ticket = make_ticket(raised_by=email)
+    frappe.set_user(email)
+    return frappe.get_doc("HD Ticket", ticket.name)
 
 
 def create_agent(
@@ -844,13 +998,6 @@ def make_email_account_data(service: str | None, **overrides: Any) -> dict[str, 
     }
 
 
-def is_portal_notice_shown() -> bool:
-    """Whether HD Settings still flags the customer portal notice as shown."""
-    from helpdesk.api.customer_portal_notice import NOTICE_FLAG
-
-    return bool(frappe.db.get_single_value("HD Settings", NOTICE_FLAG))
-
-
 def make_email_account(service: str, **overrides: Any) -> str:
     """An Email Account saved through the helpdesk settings API.
 
@@ -873,6 +1020,16 @@ def get_user_roles(user: str) -> list[str]:
     return frappe.get_all(
         "Has Role", filters={"parent": user, "parenttype": "User"}, pluck="role"
     )
+
+
+def get_granted_rights(role: str) -> set[tuple]:
+    """(doctype, permlevel, right, if_owner) for every right the role's DocPerms grant."""
+    perms = frappe.get_all(
+        "DocPerm", {"role": role}, ["parent", "permlevel", "if_owner", *rights]
+    )
+    return {
+        (p.parent, p.permlevel, r, p.if_owner) for p in perms for r in rights if p[r]
+    }
 
 
 def make_assigned_ticket(agent: str, subject: str, status: str | None = None):
@@ -898,3 +1055,35 @@ def get_number_cards(agent: str, from_date: str, to_date: str) -> dict[str, dict
 def patch_channel_providers(module: str, key: str = "fake"):
     """Return a patch that registers `module` as the only ticket channel provider under `key`."""
     return patch.object(channel, "registered_providers", return_value={key: module})
+
+
+def show_only_banners(*banners: str):
+    """Turn on exactly `banners` in HD Settings and turn every other banner off."""
+    for banner, flag in BANNERS.items():
+        frappe.db.set_single_value("HD Settings", flag, int(banner in banners))
+
+
+def fake_cloud_settings(trial: dict | None) -> MagicMock:
+    """Stand-in for Frappe's Cloud Settings on a v2 site whose billing reports `trial`."""
+    cloud_settings = MagicMock()
+    cloud_settings.is_cloud_settings_enabled.return_value = True
+    cloud_settings.get_billing.return_value = {"trial": trial}
+    return cloud_settings
+
+
+def clear_trial_cache(user: str) -> None:
+    """Forget the cached trial and `user`'s dismissal; redis is not rolled back between tests."""
+    forget_trial()
+    frappe.cache.delete_value(TRIAL_DISMISSED_KEY, user=user)
+
+
+def dismiss_banner_as(user: str, banner: str) -> MagicMock:
+    """Dismiss `banner` as `user`, returning the realtime publisher mock."""
+    previous_user = frappe.session.user
+    frappe.set_user(user)
+    try:
+        with patch("frappe.publish_realtime") as publish_realtime:
+            dismiss_banner(banner)
+    finally:
+        frappe.set_user(previous_user)
+    return publish_realtime
