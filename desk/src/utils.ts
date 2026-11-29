@@ -63,6 +63,8 @@ export function dateFormat(date, format?: string) {
   return tzDate.format(_format);
 }
 
+export const dateTooltipFormat = "ddd, MMM D, YYYY h:mm A";
+
 /**
  * The moment a server datetime names, for comparisons and durations. These do
  * not depend on the zone a date shows in, so skip `dayjsLocal`'s conversion:
