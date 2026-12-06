@@ -62,6 +62,7 @@ import { useChannelPolling } from "@/composables/ticketChannel";
 import { useActiveTabManager } from "@/composables/useActiveTabManager";
 import { reloadTicketFeed, useTicket } from "@/composables/useTicket";
 import { useTelephonyStore } from "@/stores/telephony";
+import { __ } from "@/translation";
 import { TabObject, TicketSymbol } from "@/types";
 import { TabList, TabPanel, TabTrigger, Tabs } from "frappe-ui";
 import { storeToRefs } from "pinia";
@@ -95,7 +96,7 @@ const tabs: ComputedRef<TabObject[]> = computed(() => {
   const _tabs: TabObject[] = [
     {
       value: "activity",
-      label: "Activity",
+      label: __("Activity"),
       iconLeft: ActivityIcon,
     },
   ];
@@ -104,7 +105,7 @@ const tabs: ComputedRef<TabObject[]> = computed(() => {
   if (isChannelTicket) {
     _tabs.push({
       value: "chat",
-      label: "Messages",
+      label: __("Messages"),
       iconLeft: LucideMessageSquare,
     });
   }
@@ -112,26 +113,26 @@ const tabs: ComputedRef<TabObject[]> = computed(() => {
   if (!isChannelTicket || hasEmailActivity.value) {
     _tabs.push({
       value: "email",
-      label: "Emails",
+      label: __("Emails"),
       iconLeft: EmailIcon,
     });
   }
   _tabs.push({
     value: "comment",
-    label: "Comments",
+    label: __("Comments"),
     iconLeft: CommentIcon,
   });
 
   if (isCallingEnabled.value) {
     _tabs.push({
       value: "call",
-      label: "Calls",
+      label: __("Calls"),
       iconLeft: PhoneIcon,
     });
   }
   _tabs.push({
     value: "analytics",
-    label: "Analytics",
+    label: __("Analytics"),
     iconLeft: LucideChartNoAxesColumn,
   });
   return _tabs;
