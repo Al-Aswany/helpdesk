@@ -215,6 +215,31 @@ def get_communications(ticket: str):
     return communications
 
 
+def get_comments(ticket: str):
+    if not frappe.has_permission("Comment", "read"):
+        return []
+    QBComment = frappe.qb.DocType("Comment")
+    comments = (
+        frappe.qb.from_(QBComment)
+        .select(
+            QBComment.comment_email.as_("commented_by"),
+            QBComment.content,
+            QBComment.creation,
+            QBComment.is_pinned,
+            QBComment.name,
+        )
+        .where(QBComment.reference_doctype == "HD Ticket")
+        .where(QBComment.reference_name == ticket)
+        .where(QBComment.comment_type == "Comment")
+        .orderby(QBComment.creation, order=Order.asc)
+        .run(as_dict=True)
+    )
+    for c in comments:
+        c.user = get_user_info_for_avatar(c.commented_by)
+        c.attachments = get_attachments("Comment", c.name)
+    return comments
+
+
 def get_call_logs(ticket: str):
     linked_calls = frappe.db.get_all(
         "Dynamic Link",

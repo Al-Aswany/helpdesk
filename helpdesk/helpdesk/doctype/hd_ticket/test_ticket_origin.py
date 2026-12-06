@@ -12,7 +12,9 @@ from helpdesk.test_utils import make_agent, make_article, make_contact, unique_e
 class TestTicketOrigin(IntegrationTestCase):
     def setUp(self):
         frappe.set_user("Administrator")
-        self.customer = make_contact("origin_customer")["user"]
+        customer_contact = make_contact("origin_customer")
+        self.customer = customer_contact["user"]
+        self.customer_contact = customer_contact["contact"]
         self.article = make_article()
 
     def tearDown(self):
@@ -51,9 +53,12 @@ class TestTicketOrigin(IntegrationTestCase):
 
     def test_no_origin_leaves_the_fields_empty(self):
         agent = make_agent(unique_email("origin_agent"))
-        for user in (agent, self.customer):
+        for user, doc in (
+            (agent, {"contact": self.customer_contact}),
+            (self.customer, {}),
+        ):
             with self.subTest(user=user):
-                origin = self.raise_ticket(user)
+                origin = self.raise_ticket(user, **doc)
                 self.assertFalse(any(origin.values()))
 
     def test_an_accessible_article_is_kept(self):
