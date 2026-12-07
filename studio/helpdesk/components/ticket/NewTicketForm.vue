@@ -71,6 +71,7 @@
         :label="__('Create ticket')"
         icon-left="lucide-plus"
         :loading="isCreating || uploading > 0"
+        :disabled="submitDisabled"
         @click="createTicket"
       />
       <p
@@ -239,6 +240,13 @@ const attachments = ref([]);
 const isCreating = ref(false);
 const uploading = ref(0);
 const submitError = ref("");
+
+const submitDisabled = computed(
+  () =>
+    isCreating.value ||
+    uploading.value > 0 ||
+    Boolean(props.isAgent && props.outbound && !props.outbound.canSubmit)
+);
 
 const effectiveMenuButtons = computed(() => {
   if (!props.outbound?.hideAttachments) return menuButtons;

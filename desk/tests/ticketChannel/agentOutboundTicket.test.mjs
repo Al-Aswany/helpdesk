@@ -322,3 +322,25 @@ test("NewTicketForm.vue remains free of Desk imports", () => {
   assert.doesNotMatch(newTicketForm, /from\s+["']@\//);
   assert.doesNotMatch(newTicketForm, /desk\/src/);
 });
+test("TicketChannelPicker uses GET for get_outbound_eligibility and NewTicketForm disables submit when blocked", () => {
+  const picker = readFileSync(
+    new URL("../../src/components/ticket/TicketChannelPicker.vue", import.meta.url),
+    "utf8"
+  );
+  assert.match(picker, /frappeRequest/);
+  assert.match(
+    picker,
+    /url:\s*["']helpdesk\.api\.contact\.get_outbound_eligibility["'][\s\S]*method:\s*["']GET["']/
+  );
+  assert.doesNotMatch(
+    picker,
+    /call\(\s*["']helpdesk\.api\.contact\.get_outbound_eligibility["']/
+  );
+
+  const form = readFileSync(
+    new URL("../../../studio/helpdesk/components/ticket/NewTicketForm.vue", import.meta.url),
+    "utf8"
+  );
+  assert.match(form, /:disabled="submitDisabled"/);
+  assert.match(form, /props\.isAgent\s*&&\s*props\.outbound\s*&&\s*!props\.outbound\.canSubmit/);
+});

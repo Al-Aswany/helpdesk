@@ -334,7 +334,7 @@ import {
   templateKey,
   validateTemplateParameters,
 } from "@/utils/agentOutboundTicket.mjs";
-import { Button, LoadingIndicator, call } from "frappe-ui";
+import { Button, LoadingIndicator, frappeRequest } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import LucideMail from "~icons/lucide/mail";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
@@ -467,8 +467,10 @@ async function fetchEligibility() {
 
   loading.value = true;
   try {
-    const result = await call("helpdesk.api.contact.get_outbound_eligibility", {
-      contact: targetContact,
+    const result = await frappeRequest<Record<string, any>>({
+      url: "helpdesk.api.contact.get_outbound_eligibility",
+      method: "GET",
+      params: { contact: targetContact },
     });
     if (token !== activeToken.value) return;
     requestToken.value = token;
