@@ -448,5 +448,35 @@ def _replace_contact_emails(contact_doc, submitted) -> None:
         )
     for item in real:
         contact_doc.append("email_ids", item)
+@frappe.whitelist(methods=["GET"])
+def get_outbound_eligibility(contact: str) -> dict:
+    """Return Email and WhatsApp outbound eligibility for ``contact`` without disclosing synthetic emails."""
+    from helpdesk.api.agent_outbound import (
+        load_readable_contact,
+        load_whatsapp_provider,
+        require_active_support_agent,
+        resolve_real_email,
+    )
 
-
+    user = require_active_support_agent()
+    contact_doc = load_readable_contact(contact)
+    real_email = resolve_real_email(contact_doc)
+    email_info = {
+        "available": bool(real_email),
+        "address": real_email,
+        "reason": None if real_email else "no_real_email",
+    }
+    provider = load_whatsapp_provider()
+    if provider is None:
+        wa_info = {
+            "available": False,
+            "phone": None,
+            "account": None,
+            "window_open": False,
+            "existing_open_ticket": None,
+            "templates": [],
+            "reason": "account_unavailable",
+        }
+    else:
+        wa_info = provider.get_eligibility(contact_doc, user)
+    return {"email": email_info, "whatsapp": wa_info}

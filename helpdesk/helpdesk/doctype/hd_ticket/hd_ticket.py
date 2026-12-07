@@ -212,6 +212,11 @@ class HDTicket(Document, CustomerEditController):
         publish_event("helpdesk:new-ticket")
         self.tag_first_ticket()
 
+        if self.flags.agent_outbound_creation:
+            if self.get("description"):
+                self.handle_inline_media_new_ticket()
+            return
+
         if self.get("description"):
             self.create_communication_via_contact(self.description, new_ticket=True)
             self.handle_inline_media_new_ticket()
@@ -733,6 +738,37 @@ class HDTicket(Document, CustomerEditController):
         for url in set(owned):
             self.attach_file_with_doc("Comment", comment, url)
 
+    def _send_initial_agent_email(
+        self,
+        account_name: str,
+        recipients: str,
+        attachments: list[str],
+    ) -> str:
+        """Send the initial outbound agent email via the Email Queue."""
+        previous_force = bool(self.flags.force_delayed_email)
+        self.flags.force_delayed_email = True
+        try:
+            comm_name = self.reply_via_agent(
+                message=self.description,
+                from_email={
+                    "email_id": "support@inchaa.com",
+                    "email_account": account_name,
+                },
+                to=recipients,
+                attachments=attachments,
+                wait_for_customer=0,
+            )
+        finally:
+            self.flags.force_delayed_email = previous_force
+        if not comm_name or not frappe.db.get_value(
+            "Communication", comm_name, "message_id"
+        ):
+            frappe.throw(
+                _("Could not queue initial outbound email."),
+                frappe.ValidationError,
+            )
+        return comm_name
+
     @frappe.whitelist()
     def reply_via_agent(
         self,
@@ -858,7 +894,7 @@ class HDTicket(Document, CustomerEditController):
             send_delayed = True
             send_now = False
 
-            if self.instantly_send_email():
+            if self.instantly_send_email() and not self.flags.force_delayed_email:
                 send_delayed = False
                 send_now = True
 

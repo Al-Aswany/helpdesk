@@ -21,23 +21,304 @@ from helpdesk.utils import agent_only, is_agent, parse_call_logs
 TIMELINE_FIELDS = ("status",)
 
 
+_REJECTED_EXPLICIT_DOC_FIELDS = frozenset(
+    {
+        "customer",
+        "owner",
+        "status",
+        "status_category",
+        "via_customer_portal",
+        "raised_by",
+        "entry_point",
+        "source_article",
+        "source_search",
+        "utm_source",
+        "inchaa_source_channel",
+        "inchaa_whatsapp_thread",
+        "inchaa_messenger_thread",
+        "inchaa_instagram_thread",
+        "inchaa_platform_ticket",
+    }
+)
+
+
 @frappe.whitelist()
 # far above anyone filling the form by hand; per user, since an office shares one IP
 @rate_limit(limit=300, seconds=60, user_based=True)
 # flake8: noqa
-def new(doc: dict, attachments: list[dict] = [], origin: dict | None = None):
-    _validate_attachments(attachments)
-    doc["doctype"] = "HD Ticket"
-    doc["via_customer_portal"] = bool(frappe.session.user)
-    doc["attachments"] = attachments
-    doc["raised_by"] = frappe.session.user
-    if is_agent():
-        doc["raised_by"] = _requester_for_agent_ticket(doc.get("contact"))
-    d = frappe.get_doc(doc)
-    # only the portal sends an origin
-    d.flags.ticket_origin = origin
-    d.insert()
-    return TicketFields().strip_hidden_fields(d.as_dict())
+def new(
+    doc: dict,
+    attachments: list[dict] = [],
+    origin: dict | None = None,
+    channel: str | None = None,
+    request_id: str | None = None,
+    template: str | None = None,
+    language: str | None = None,
+    parameters=None,
+):
+    if channel is None:
+        _validate_attachments(attachments)
+        doc["doctype"] = "HD Ticket"
+        doc["via_customer_portal"] = bool(frappe.session.user)
+        doc["attachments"] = attachments
+        doc["raised_by"] = frappe.session.user
+        if is_agent():
+            doc["raised_by"] = _requester_for_agent_ticket(doc.get("contact"))
+        d = frappe.get_doc(doc)
+        # only the portal sends an origin
+        d.flags.ticket_origin = origin
+        d.insert()
+        return TicketFields().strip_hidden_fields(d.as_dict())
+
+    return _new_agent_channel_ticket(
+        doc=doc,
+        attachments=attachments,
+        channel=channel,
+        request_id=request_id,
+        template=template,
+        language=language,
+        parameters=parameters,
+    )
+
+
+def _new_agent_channel_ticket(
+    doc: dict,
+    attachments: list[dict] | None,
+    channel: str,
+    request_id: str | None,
+    template: str | None,
+    language: str | None,
+    parameters,
+):
+    from frappe.utils import cint
+
+    from helpdesk.api.agent_outbound import (
+        has_inline_media,
+        is_html_content_empty,
+        load_readable_contact,
+        load_whatsapp_provider,
+        require_active_support_agent,
+        resolve_real_email,
+        sanitize_agent_description,
+        validate_owned_attachments_and_inline,
+        validate_request_id,
+    )
+    from helpdesk.consts import DEFAULT_TICKET_TEMPLATE
+
+    req = getattr(frappe.local, "request", None)
+    if req is not None and getattr(req, "method", None) != "POST":
+        frappe.throw(
+            _("Channel ticket creation requires a POST request."),
+            frappe.ValidationError,
+        )
+
+    require_active_support_agent()
+    user = frappe.session.user
+    frappe.has_permission("HD Ticket", "create", throw=True)
+
+    if channel not in ("Email", "WhatsApp"):
+        frappe.throw(_("Channel must be Email or WhatsApp."), frappe.ValidationError)
+
+    canonical_request_id = validate_request_id(request_id)
+
+    if not isinstance(doc, dict):
+        frappe.throw(_("Ticket payload must be an object."), frappe.ValidationError)
+
+    rejected = _REJECTED_EXPLICIT_DOC_FIELDS.intersection(doc.keys())
+    if rejected:
+        frappe.throw(
+            _("Protected fields cannot be supplied: {0}").format(
+                ", ".join(sorted(rejected))
+            ),
+            frappe.ValidationError,
+        )
+
+    raw_subject = doc.get("subject")
+    subject = raw_subject.strip() if isinstance(raw_subject, str) else ""
+    if not subject or len(subject) > 140 or "\r" in subject or "\n" in subject:
+        frappe.throw(
+            _("Subject is required, single-line, and at most 140 characters."),
+            frappe.ValidationError,
+        )
+
+    template_name = doc.get("template")
+    if template_name in (None, ""):
+        template_name = DEFAULT_TICKET_TEMPLATE
+    elif not isinstance(template_name, str) or not frappe.db.exists(
+        "HD Ticket Template", template_name
+    ):
+        frappe.throw(_("Ticket template not found."), frappe.ValidationError)
+
+    form_fields = TicketFields(template_name).get_form()
+    writable_form_fieldnames = {
+        row.fieldname
+        for row in form_fields
+        if not row.get("read_only")
+        and row.fieldname not in _REJECTED_EXPLICIT_DOC_FIELDS
+        and row.fieldname not in {"subject", "description", "contact", "template"}
+    }
+    allowed_doc_keys = {
+        "subject",
+        "description",
+        "contact",
+        "template",
+    } | writable_form_fieldnames
+    unknown_keys = set(doc.keys()) - allowed_doc_keys
+    if unknown_keys:
+        frappe.throw(
+            _("Unsupported ticket fields: {0}").format(", ".join(sorted(unknown_keys))),
+            frappe.ValidationError,
+        )
+
+    default_status = frappe.db.get_single_value("HD Settings", "default_ticket_status")
+    default_category = (
+        frappe.db.get_value("HD Ticket Status", default_status, "category")
+        if default_status
+        else None
+    )
+    if default_category != "Open":
+        frappe.throw(
+            _("Default ticket status must be in the Open category."),
+            frappe.ValidationError,
+        )
+
+    raw_description = doc.get("description") or ""
+    clean_description = sanitize_agent_description(raw_description)
+
+    ticket_values = {
+        "subject": subject,
+        "description": clean_description,
+        "contact": doc.get("contact"),
+    }
+    if doc.get("template"):
+        ticket_values["template"] = template_name
+    for fieldname in writable_form_fieldnames:
+        if fieldname in doc:
+            ticket_values[fieldname] = doc[fieldname]
+
+    if channel == "Email":
+        if template or language or parameters:
+            frappe.throw(
+                _("Templates are not supported for Email tickets."),
+                frappe.ValidationError,
+            )
+        contact_doc = load_readable_contact(doc.get("contact"))
+        real_email = resolve_real_email(contact_doc)
+        if not real_email:
+            frappe.throw(
+                _("This contact does not have a valid email address."),
+                frappe.ValidationError,
+            )
+        if is_html_content_empty(clean_description):
+            frappe.throw(_("Description is required."), frappe.ValidationError)
+        file_names = validate_owned_attachments_and_inline(
+            attachments or [], raw_description
+        )
+
+        muted = bool(frappe.are_emails_muted())
+        account_name = None
+        if not muted:
+            if cint(frappe.db.get_single_value("HD Settings", "skip_email_workflow")):
+                frappe.throw(
+                    _("Email workflow is disabled in HD Settings."),
+                    frappe.ValidationError,
+                )
+            if (
+                cint(
+                    frappe.db.get_single_value(
+                        "HD Settings", "enable_reply_email_via_agent"
+                    )
+                )
+                != 1
+            ):
+                frappe.throw(
+                    _("Agent reply emails are disabled in HD Settings."),
+                    frappe.ValidationError,
+                )
+            accounts = frappe.get_all(
+                "Email Account",
+                filters={"email_id": "support@inchaa.com", "enable_outgoing": 1},
+                pluck="name",
+            )
+            if len(accounts) != 1:
+                frappe.throw(
+                    _(
+                        "Outgoing Email Account for support@inchaa.com must be uniquely enabled."
+                    ),
+                    frappe.ValidationError,
+                )
+            account_name = accounts[0]
+
+        savepoint_name = "agent_new_email_ticket"
+        frappe.db.savepoint(savepoint_name)
+        try:
+            payload = {
+                "doctype": "HD Ticket",
+                **ticket_values,
+                "contact": contact_doc.name,
+                "raised_by": real_email,
+                "via_customer_portal": 0,
+                "attachments": [],
+            }
+            if frappe.get_meta("HD Ticket").has_field("inchaa_source_channel"):
+                payload["inchaa_source_channel"] = "Email"
+            d = frappe.get_doc(payload)
+            d.flags.agent_outbound_creation = True
+            d.insert()
+
+            for file_name in file_names:
+                file_doc = frappe.get_doc("File", file_name)
+                file_doc.attached_to_doctype = "HD Ticket"
+                file_doc.attached_to_name = d.name
+                file_doc.save(ignore_permissions=True)
+
+            if muted:
+                frappe.db.release_savepoint(savepoint_name)
+                return {
+                    **TicketFields().strip_hidden_fields(d.as_dict()),
+                    "outbound_state": "Muted",
+                }
+
+            d._send_initial_agent_email(account_name, real_email, file_names)
+            frappe.db.release_savepoint(savepoint_name)
+            return {
+                **TicketFields().strip_hidden_fields(d.as_dict()),
+                "outbound_state": "Queued",
+            }
+        except Exception:
+            frappe.db.rollback(save_point=savepoint_name)
+            raise
+
+    if attachments:
+        frappe.throw(
+            _("Attachments are not supported when creating a WhatsApp ticket."),
+            frappe.ValidationError,
+        )
+    if has_inline_media(raw_description) or has_inline_media(clean_description):
+        frappe.throw(
+            _("Inline images and videos are not supported when creating a WhatsApp ticket."),
+            frappe.ValidationError,
+        )
+    if not template and is_html_content_empty(clean_description):
+        frappe.throw(
+            _("Description is required unless an approved template is selected."),
+            frappe.ValidationError,
+        )
+
+    provider = load_whatsapp_provider()
+    if provider is None:
+        frappe.throw(
+            _("WhatsApp outbound provider is not configured."),
+            frappe.ValidationError,
+        )
+    return provider.create_ticket(
+        ticket_values,
+        user=user,
+        request_id=canonical_request_id,
+        template=template,
+        language=language,
+        parameters=parameters,
+    )
 
 
 def _requester_for_agent_ticket(contact: str | None) -> str:

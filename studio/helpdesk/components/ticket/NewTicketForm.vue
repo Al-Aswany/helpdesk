@@ -29,15 +29,18 @@
       <div class="flex w-full flex-col">
         <span class="mb-1.5 block text-p-sm text-ink-gray-5">
           {{ __("Description") }}
+          <span v-if="outbound?.descriptionOptional" class="text-ink-gray-4">
+            ({{ __("Optional when using a template") }})
+          </span>
         </span>
         <TextEditor
           class="w-full"
           :content="description"
           editable
-          :fixed-menu="menuButtons"
+          :fixed-menu="effectiveMenuButtons"
           :placeholder="__('Describe your issue…')"
           editor-class="prose-sm max-w-none min-h-48 max-h-80 overflow-y-auto rounded-b-6 border border-t-0 border-outline-elevation-2 p-2"
-          :upload-function="uploadInline"
+          :upload-function="outbound?.hideAttachments ? undefined : uploadInline"
           :extensions="editorExtensions"
           @change="description = $event"
         />
@@ -45,7 +48,15 @@
       <div v-if="fields.length" class="field-grid w-full">
         <FormLayout :doc="model" :layout="layout" />
       </div>
+      <div
+        v-if="outbound?.hideAttachments"
+        class="rounded-4 border border-outline-gray-1 bg-surface-gray-1 px-3 py-2 text-p-sm text-ink-gray-6"
+        data-testid="whatsapp-attachments-disabled"
+      >
+        {{ __("Attachments are not supported when creating a WhatsApp ticket.") }}
+      </div>
       <PortalAttachments
+        v-else
         v-model="attachments"
         class="w-full"
         :restrictions="{ allowed_file_types: uploadableFileTypes(isAgent) }"
@@ -69,6 +80,20 @@
       >
         {{ __("Required: {0}", missingFields.join(", ")) }}
       </p>
+      <p
+        v-else-if="triedSubmit && outbound && !outbound.canSubmit && outbound.blockingMessage"
+        role="alert"
+        class="mt-2 text-p-sm text-ink-red-6"
+      >
+        {{ outbound.blockingMessage }}
+      </p>
+      <p
+        v-else-if="submitError"
+        role="alert"
+        class="mt-2 text-p-sm text-ink-red-6"
+      >
+        {{ submitError }}
+      </p>
     </div>
   </div>
   <PortalSkeleton v-else variant="form" :count="skeletonFieldCount" />
@@ -82,6 +107,7 @@ import {
   FormControl,
   call,
   createResource,
+  toast,
   useFileUpload,
 } from "frappe-ui";
 import { TextEditor } from "frappe-ui/experimental";
@@ -91,6 +117,7 @@ import { applyFieldFilters } from "@helpdesk/shared/formScripts";
 import { __ } from "@helpdesk/shared/translation";
 import { HandleExcelPaste } from "@helpdesk/shared/tiptap";
 import {
+  getErrorMessage,
   isContentEmpty,
   parseLinkFilters,
   runAction,
@@ -177,6 +204,24 @@ const props = withDefaults(
     timeFormat?: string;
     // The desk's `$dialog`, so its form scripts render as on the ticket page.
     dialog?: (options: Record<string, unknown>) => unknown;
+    outbound?: {
+      channel?: string;
+      canSubmit: boolean;
+      blockingMessage?: string | null;
+      hideAttachments?: boolean;
+      descriptionOptional?: boolean;
+      preparePayload: (input: {
+        subject: string;
+        description: string;
+        template: string;
+        formFields: Record<string, any>;
+        attachments: any[];
+      }) => Record<string, any>;
+      onSubmitOutcome: (
+        outcome: "success" | "rejected" | "indeterminate",
+        error?: unknown
+      ) => void;
+    };
   }>(),
   { template: "Default", initialSubject: "", contact: "" }
 );
@@ -184,6 +229,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   created: [ticket: { name: string }];
   actions: [actions: any[]];
+  "form-edited": [];
 }>();
 
 const router = useRouter();
@@ -192,6 +238,12 @@ const description = ref("");
 const attachments = ref([]);
 const isCreating = ref(false);
 const uploading = ref(0);
+const submitError = ref("");
+
+const effectiveMenuButtons = computed(() => {
+  if (!props.outbound?.hideAttachments) return menuButtons;
+  return menuButtons.filter((item) => item !== "Image" && item !== "Video");
+});
 
 // Queue keeps only `file_url`; the server links attachments by File name.
 const uploadedByUrl = new Map();
@@ -293,8 +345,10 @@ function runChangeHandlers(row, value) {
 }
 
 const visibleFields = computed(() =>
-  (template.data?.fields || []).filter((row) =>
-    evaluateDependsOn(row.depends_on, model)
+  (template.data?.fields || []).filter(
+    (row) =>
+      !(props.outbound && row.fieldname === "customer") &&
+      evaluateDependsOn(row.depends_on, model)
   )
 );
 
@@ -310,8 +364,11 @@ function isRequired(row) {
 
 const missingFields = computed(() => [
   ...(props.isAgent && !props.contact ? [__("Customer")] : []),
+  ...(props.outbound && !props.outbound.channel ? [__("Channel")] : []),
   ...(subject.value.trim() ? [] : [__("Subject")]),
-  ...(isContentEmpty(description.value) ? [__("Description")] : []),
+  ...(!props.outbound?.descriptionOptional && isContentEmpty(description.value)
+    ? [__("Description")]
+    : []),
   ...visibleFields.value
     .filter((row) => isRequired(row) && !model[row.fieldname])
     .map((row) => __(row.label)),
@@ -368,7 +425,9 @@ function uiFor(row) {
 }
 
 const fields = computed(() =>
-  (template.data?.fields || []).map((row) => ({
+  (template.data?.fields || [])
+    .filter((row) => !(props.outbound && row.fieldname === "customer"))
+    .map((row) => ({
     fieldname: row.fieldname,
     fieldtype: row.fieldtype,
     label: __(row.label),
@@ -426,34 +485,108 @@ function uploadInline(file: File) {
     .finally(() => (uploading.value -= 1));
 }
 
-function createTicket() {
+watch(
+  [subject, description, attachments, model],
+  () => {
+    if (!props.outbound) return;
+    submitError.value = "";
+    emit("form-edited");
+  },
+  { deep: true }
+);
+
+async function createTicket() {
   triedSubmit.value = true;
+  submitError.value = "";
   if (missingFields.value.length || uploading.value || isCreating.value) return;
-  return runAction(
-    async () => {
-      // call(), not a resource: the desk's resource error handler toasts again.
-      const ticket = await call("helpdesk.helpdesk.doctype.hd_ticket.api.new", {
-        doc: {
-          subject: subject.value.trim(),
-          description: description.value,
-          template: props.template,
-          ...(props.isAgent ? { contact: props.contact } : {}),
-          ...model,
-        },
-        attachments: attachments.value.map((file) =>
-          uploadedByUrl.get(file.file_url)
-        ),
-        origin: props.origin,
-      });
-      created = true;
-      emit("created", ticket);
-    },
-    {
-      busy: isCreating,
-      success: __("Ticket created"),
-      fallback: __("Could not create the ticket"),
-    }
-  );
+
+  if (!props.outbound) {
+    return runAction(
+      async () => {
+        // call(), not a resource: the desk's resource error handler toasts again.
+        const ticket = await call(
+          "helpdesk.helpdesk.doctype.hd_ticket.api.new",
+          {
+            doc: {
+              subject: subject.value.trim(),
+              description: description.value,
+              template: props.template,
+              ...(props.isAgent ? { contact: props.contact } : {}),
+              ...model,
+            },
+            attachments: attachments.value.map((file) =>
+              uploadedByUrl.get(file.file_url)
+            ),
+            origin: props.origin,
+          }
+        );
+        created = true;
+        emit("created", ticket);
+      },
+      {
+        busy: isCreating,
+        success: __("Ticket created"),
+        fallback: __("Could not create the ticket"),
+      }
+    );
+  }
+
+  if (!props.outbound.canSubmit) {
+    submitError.value =
+      props.outbound.blockingMessage ||
+      __("Cannot create ticket with the selected channel.");
+    return;
+  }
+
+  let payload: Record<string, any>;
+  try {
+    payload = props.outbound.preparePayload({
+      subject: subject.value,
+      description: description.value,
+      template: props.template,
+      formFields: { ...model },
+      attachments: props.outbound.hideAttachments
+        ? []
+        : attachments.value.map((file) => uploadedByUrl.get(file.file_url)),
+    });
+  } catch (err: any) {
+    submitError.value = err?.message || __("Could not prepare ticket.");
+    return;
+  }
+
+  isCreating.value = true;
+  try {
+    const ticket = await call(
+      "helpdesk.helpdesk.doctype.hd_ticket.api.new",
+      payload
+    );
+    created = true;
+    props.outbound.onSubmitOutcome("success");
+    toast.success(
+      ticket?.outbound_state === "Muted"
+        ? __("Ticket created (emails muted on this site)")
+        : __("Ticket created — outbound message queued")
+    );
+    emit("created", ticket);
+  } catch (err: any) {
+    const status = err?.status;
+    const definitive =
+      typeof status === "number" &&
+      status >= 400 &&
+      status < 500 &&
+      status !== 408;
+    props.outbound.onSubmitOutcome(
+      definitive ? "rejected" : "indeterminate",
+      err
+    );
+    submitError.value = getErrorMessage(
+      err,
+      true,
+      __("Could not create the ticket")
+    );
+  } finally {
+    isCreating.value = false;
+  }
 }
 </script>
 
