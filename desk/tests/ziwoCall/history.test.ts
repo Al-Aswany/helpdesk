@@ -8,8 +8,10 @@ import {
   checkResultText,
   formatDuration,
   hasEnded,
+  isConfirmedUnrecorded,
   isMissedCall,
   isProviderConfirmed,
+  recordingDurationHint,
   observedStatus,
   offerRecording,
   distinctCallRows,
@@ -579,5 +581,114 @@ test("recents keep distinct calls that share a number and a minute", () => {
   assert.deepEqual(
     kept.map((item) => item.name),
     ["call-a", "call-b"]
+  );
+});
+
+
+test("confirmed unanswered calls with zero talk time show No recording; valid or unreconciled calls stay playable", () => {
+  for (const outcome of ["No answer", "Cancelled", "Busy"]) {
+    assert.equal(
+      isConfirmedUnrecorded(
+        confirmed({ provider_outcome: outcome, provider_talk_seconds: 0 })
+      ),
+      true,
+      outcome
+    );
+  }
+  // Answered calls (even with 0s talk) and positive-talk calls are never hidden.
+  assert.equal(
+    isConfirmedUnrecorded(
+      confirmed({ provider_outcome: "Answered", provider_talk_seconds: 13 })
+    ),
+    false
+  );
+  assert.equal(
+    isConfirmedUnrecorded(
+      confirmed({ provider_outcome: "Answered", provider_talk_seconds: 0 })
+    ),
+    false
+  );
+  assert.equal(
+    isConfirmedUnrecorded(
+      confirmed({ provider_outcome: "No answer", provider_talk_seconds: 4 })
+    ),
+    false
+  );
+  // Missing talk duration on a confirmed unanswered call is not assumed unrecorded.
+  assert.equal(
+    isConfirmedUnrecorded(
+      confirmed({ provider_outcome: "No answer", provider_talk_seconds: null })
+    ),
+    false
+  );
+  // Unfamiliar outcomes (e.g. voicemail) are never hidden.
+  assert.equal(
+    isConfirmedUnrecorded(
+      confirmed({
+        provider_outcome: "",
+        provider_result: "voicemail",
+        provider_talk_seconds: 0,
+      })
+    ),
+    false
+  );
+  // Unreconciled calls are never hidden even if stale provider fields appear.
+  for (const status of [
+    "Not Checked",
+    "Pending",
+    "Unattributed",
+    "Failed",
+    "Conflict",
+  ]) {
+    assert.equal(
+      isConfirmedUnrecorded(
+        row({
+          reconciliation_status: status,
+          provider_confirmed: false,
+          provider_outcome: "No answer",
+          provider_talk_seconds: 0,
+        })
+      ),
+      false,
+      status
+    );
+  }
+});
+
+test("recording duration hint uses confirmed talk seconds first, else answered observed seconds", () => {
+  assert.equal(
+    recordingDurationHint(
+      confirmed({ provider_talk_seconds: 13, observed_duration_seconds: 15 })
+    ),
+    13
+  );
+  assert.equal(
+    recordingDurationHint(
+      row({ answered: true, observed_duration_seconds: 27 })
+    ),
+    27
+  );
+  assert.equal(
+    recordingDurationHint(
+      row({ answered: false, observed_duration_seconds: 27 })
+    ),
+    null
+  );
+  assert.equal(
+    recordingDurationHint(
+      confirmed({
+        provider_outcome: "Answered",
+        provider_talk_seconds: 0,
+        answered: true,
+        observed_duration_seconds: 0,
+      })
+    ),
+    null
+  );
+  assert.equal(
+    recordingDurationHint(
+      row({ answered: true, observed_duration_seconds: null })
+    ),
+    null
   );
 });

@@ -246,7 +246,7 @@ test("history rows say they are browser observations and hold no recording addre
   );
   assert.match(
     list,
-    /<ZiwoRecordingPlayer v-if="hasEnded\(row\)" :call="row\.name" \/>/
+    /<ZiwoRecordingPlayer\s+v-else-if="hasEnded\(row\)"\s+:call="row\.name"\s+:duration="recordingDurationHint\(row\)"\s*\/>/
   );
   // Only a finished call is offered a recording, and playing says nothing about its outcome.
   assert.match(list, /row\.status === "Ended" && !row\.not_confirmed_ended/);
@@ -317,7 +317,7 @@ test("a provider record never decides audio: playback is still found by retrievi
   const body = code(list) + code(history);
   assert.match(
     list,
-    /<ZiwoRecordingPlayer v-if="hasEnded\(row\)" :call="row\.name" \/>/
+    /<ZiwoRecordingPlayer\s+v-else-if="hasEnded\(row\)"\s+:call="row\.name"\s+:duration="recordingDurationHint\(row\)"\s*\/>/
   );
   // Ended means ended by the browser or by ZIWO's own record; never a recording field.
   assert.match(
@@ -351,8 +351,11 @@ test("the recording player talks only to the same-origin Helpdesk endpoint", () 
     /aswat|ziwo\.io|access_token|callHistory|Authorization/i.test(body),
     false
   );
-  // The only thing sent is the local call name, from the row, never an id or address typed in.
-  assert.match(player, /defineProps<\{ call: string \}>\(\)/);
+  // The only call identifier sent is the local call name, from the row, never an id or address typed in.
+  assert.match(
+    player,
+    /defineProps<\{\s*call: string;\s*duration\?: number \| null;\s*\}>\(\)/
+  );
   assert.match(player, /loadRecording\(props\.call/);
   assert.equal(
     /localStorage|sessionStorage|indexedDB|document\.cookie/.test(body),
@@ -408,11 +411,11 @@ test("playback failures are shown to the agent where they happen", () => {
   );
 });
 
-test("the player's position readout is not presented as a call duration", () => {
-  // Neither the player nor its helpers read, show or write any call duration.
+test("the player never reads provider or browser call-duration fields directly", () => {
+  // The player only uses audio metadata and its optional numeric fallback prop; never call-log fields.
   const body = code(player) + code(recording);
-  assert.equal(/duration|talk|billable/i.test(body), false);
-  assert.equal(/observed_duration|provider_duration/.test(body), false);
+  assert.equal(/billable/i.test(body), false);
+  assert.equal(/observed_duration|provider_duration|provider_talk/.test(body), false);
   // The row's own "Answered, m:ss" still comes from the browser-observed figure alone.
   assert.match(code(list), /row\.observed_duration_seconds/);
   assert.equal(/provider_duration/.test(code(list)), false);
@@ -678,7 +681,7 @@ test("the ZIWO view shows the fields an agent needs, labelled by where they came
 test("recordings play through the existing player and authenticated endpoint", () => {
   assert.match(
     ziwoLogs,
-    /<ZiwoRecordingPlayer v-if="hasEnded\(row\)" :call="row\.name" \/>/
+    /<ZiwoRecordingPlayer\s+v-else-if="hasEnded\(row\)"\s+:call="row\.name"\s+:duration="recordingDurationHint\(row\)"/
   );
   const body = code(ziwoLogs);
   assert.equal(
@@ -921,4 +924,39 @@ test("saveNote posts an internal comment through frappe-ui call and does not sha
   assert.match(twilioScript, /function handleIncomingCall\(incoming\)/);
   assert.equal(/\b(?:const|let|var|function)\s+(?:call|toast)\b/.test(twilioScript), false);
   assert.equal(/function\s+\w+\s*\([^)]*\b(?:call|toast)\b/.test(twilioScript), false);
+});
+
+
+test("the upgraded recording player exposes seek, skip, speed, and blob-only download without auto-fetch", () => {
+  const body = code(player);
+  // Seek scrubber with drag jitter guard and keyboard seeking.
+  assert.match(player, /data-testid="ziwo-recording-seek"/);
+  assert.match(player, /role="slider"/);
+  assert.match(body, /if \(isSeeking\.value\) return;/);
+  assert.match(body, /event\.key === "ArrowLeft"/);
+  assert.match(body, /event\.key === "ArrowRight"/);
+  // Skip -10s / +10s shown only when loaded.
+  assert.match(player, /data-testid="ziwo-recording-back"/);
+  assert.match(player, /data-testid="ziwo-recording-forward"/);
+  assert.match(body, /onSkip\(-10\)/);
+  assert.match(body, /onSkip\(10\)/);
+  // Playback speed pill applied to audio.playbackRate and re-applied on load/play.
+  assert.match(player, /data-testid="ziwo-recording-speed"/);
+  assert.match(body, /audio\.value\.playbackRate = playbackRate\.value/);
+  assert.match(body, /@loadedmetadata="onLoadedMetadata"/);
+  assert.match(body, /@durationchange="onDurationChange"/);
+  // Download strictly uses the local blob: objectUrl and sanitized filename.
+  assert.match(player, /data-testid="ziwo-recording-download"/);
+  assert.match(body, /link\.href = objectUrl\.value/);
+  assert.match(body, /link\.download = recordingDownloadFilename\(props\.call\)/);
+  // No volume controls, mute toggle, 3-dot menu, or auto-fetch on mount.
+  assert.equal(/volume|muted|ellipsis|more-vertical|more-horizontal/i.test(body), false);
+  assert.equal(/onMounted\(/.test(body), false);
+  // Confirmed unrecorded rows render "No recording" across all three callers.
+  assert.match(ziwoLogs, /isConfirmedUnrecorded\(row\)/);
+  assert.match(ziwoLogs, /__\("No recording"\)/);
+  assert.match(list, /isConfirmedUnrecorded\(row\)/);
+  assert.match(list, /__\("No recording"\)/);
+  assert.match(panel, /isConfirmedUnrecorded\(focusRow\)/);
+  assert.match(panel, /__\("No recording"\)/);
 });

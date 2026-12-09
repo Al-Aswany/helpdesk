@@ -117,7 +117,8 @@
           <tr
             v-for="row in rows"
             :key="row.name"
-            class="border-b border-outline-gray-1 align-top"
+            class="border-b border-outline-gray-1 align-top transition-colors"
+            :class="playingCall === row.name ? 'bg-surface-blue-1' : ''"
             :data-testid="`ziwo-log-${row.provider_call_id}`"
           >
             <td class="whitespace-nowrap py-2 pe-3" data-testid="ziwo-log-time">
@@ -233,10 +234,23 @@
             </td>
             <td class="py-1.5" data-testid="ziwo-log-recording">
               <!--
-                Only a finished call can have a recording. Whether one exists is learned by
-                trying to play it; nothing here says a recording exists.
+                Only a finished call can have a recording. A call ZIWO confirmed unanswered with
+                zero talk time has no recording; for every other finished call, availability is
+                learned by retrieving the recording on demand.
               -->
-              <ZiwoRecordingPlayer v-if="hasEnded(row)" :call="row.name" />
+              <span
+                v-if="hasEnded(row) && isConfirmedUnrecorded(row)"
+                class="inline-block py-1 text-p-sm text-ink-gray-5"
+                data-testid="ziwo-log-no-recording"
+              >
+                {{ __("No recording") }}
+              </span>
+              <ZiwoRecordingPlayer
+                v-else-if="hasEnded(row)"
+                :call="row.name"
+                :duration="recordingDurationHint(row)"
+                @playing-change="(playing) => onPlayingChange(row.name, playing)"
+              />
               <span v-else class="text-ink-gray-5">—</span>
             </td>
           </tr>
@@ -287,7 +301,9 @@ import {
   PAGE_SIZES,
   callTime,
   hasEnded,
+  isConfirmedUnrecorded,
   isProviderConfirmed,
+  recordingDurationHint,
   observedStatus,
   formatDuration,
   pageSummary,
@@ -356,6 +372,12 @@ const shownPageSize = ref<number>(PAGE_SIZES[0]);
 const loading = ref(false);
 const loadedOnce = ref(false);
 const error = ref("");
+const playingCall = ref("");
+
+function onPlayingChange(name: string, playing: boolean) {
+  if (playing) playingCall.value = name;
+  else if (playingCall.value === name) playingCall.value = "";
+}
 
 const directionOptions = computed(() => [
   { label: __("All directions"), value: "" },

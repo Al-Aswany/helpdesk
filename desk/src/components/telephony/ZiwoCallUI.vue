@@ -733,9 +733,22 @@
               >
                 {{ __(focusBadge.label) }}
               </span>
+              <span
+                v-if="
+                  focusRow &&
+                  offerRecording(focusRow) &&
+                  isConfirmedUnrecorded(focusRow)
+                "
+                class="text-ink-gray-5"
+                data-testid="ziwo-focus-no-recording"
+              >
+                {{ __("No recording") }}
+              </span>
               <ZiwoRecordingPlayer
-                v-if="focusRow && offerRecording(focusRow)"
+                v-else-if="focusRow && offerRecording(focusRow)"
+                :key="focusRow.name"
                 :call="focusRow.name"
+                :duration="recordingDurationHint(focusRow)"
               />
               <router-link
                 v-if="focus.ticket && focus.logName && outcomeContact(focus)"
@@ -881,8 +894,10 @@ import {
   type TicketChoice,
 } from "@/composables/ziwoCall/controller";
 import {
+  isConfirmedUnrecorded,
   offerRecording,
   reconciliationBadge,
+  recordingDurationHint,
   restStatusLines,
   type HistoryRow,
 } from "@/composables/ziwoCall/history";

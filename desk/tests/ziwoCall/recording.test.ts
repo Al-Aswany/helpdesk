@@ -1,15 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  PLAYBACK_SPEEDS,
   PlaybackSlot,
   RECORDING_ENDPOINT,
   RecordingFetchError,
+  clampSeekTime,
   clock,
   failureFrom,
+  formatPlayerClock,
   loadRecording,
+  nextPlaybackSpeed,
+  progressPercent,
+  recordingDownloadFilename,
   recordingUrl,
+  seekRatioToTime,
   serverMessage,
   statusMessage,
+  stepSeekTime,
+  validDuration,
 } from "../../src/composables/ziwoCall/recording.ts";
 
 const CALL = "0f8f45452669f7e1792ed9c01b1bdec00cf1e552";
@@ -302,4 +311,90 @@ test("only one recording plays at a time", () => {
   assert.equal(slot.current, null);
   slot.claim(a);
   assert.deepEqual(log, ["a"]);
+});
+
+
+test("seek clamping enforces 0 floor, duration ceiling, and rejects non-finite inputs", () => {
+  assert.equal(validDuration(71), 71);
+  assert.equal(validDuration(0), null);
+  assert.equal(validDuration(-5), null);
+  assert.equal(validDuration(NaN), null);
+  assert.equal(validDuration(Infinity), null);
+  assert.equal(validDuration(null), null);
+  assert.equal(validDuration(undefined), null);
+
+  assert.equal(clampSeekTime(-10, 71), 0);
+  assert.equal(clampSeekTime(0, 71), 0);
+  assert.equal(clampSeekTime(24.5, 71), 24.5);
+  assert.equal(clampSeekTime(120, 71), 71);
+  assert.equal(clampSeekTime(NaN, 71), 0);
+  assert.equal(clampSeekTime(Infinity, 71), 0);
+  assert.equal(clampSeekTime(15, NaN), 0);
+  assert.equal(clampSeekTime(15, Infinity), 0);
+  assert.equal(clampSeekTime(15, 0), 0);
+  assert.equal(clampSeekTime(15, null), 0);
+});
+
+test("relative skip (-10s / +10s) stays within [0, duration] and tolerates bad values", () => {
+  assert.equal(stepSeekTime(5, -10, 71), 0);
+  assert.equal(stepSeekTime(24, -10, 71), 14);
+  assert.equal(stepSeekTime(24, 10, 71), 34);
+  assert.equal(stepSeekTime(65, 10, 71), 71);
+  assert.equal(stepSeekTime(71, 10, 71), 71);
+  assert.equal(stepSeekTime(10, 10, NaN), 0);
+  assert.equal(stepSeekTime(10, 10, Infinity), 0);
+  assert.equal(stepSeekTime(NaN, 10, 71), 10);
+  assert.equal(stepSeekTime(20, NaN, 71), 20);
+  assert.equal(stepSeekTime(20, Infinity, 71), 20);
+});
+
+test("scrubber ratio and progress percent stay bounded and finite", () => {
+  assert.equal(seekRatioToTime(-0.5, 80), 0);
+  assert.equal(seekRatioToTime(0.5, 80), 40);
+  assert.equal(seekRatioToTime(1.5, 80), 80);
+  assert.equal(seekRatioToTime(NaN, 80), 0);
+  assert.equal(seekRatioToTime(0.5, Infinity), 0);
+
+  assert.equal(progressPercent(0, 80), 0);
+  assert.equal(progressPercent(20, 80), 25);
+  assert.equal(progressPercent(100, 80), 100);
+  assert.equal(progressPercent(-4, 80), 0);
+  assert.equal(progressPercent(20, NaN), 0);
+  assert.equal(progressPercent(20, null), 0);
+});
+
+test("playback speed cycles 1 -> 1.25 -> 1.5 -> 2 -> 1", () => {
+  assert.deepEqual([...PLAYBACK_SPEEDS], [1, 1.25, 1.5, 2]);
+  assert.equal(nextPlaybackSpeed(1), 1.25);
+  assert.equal(nextPlaybackSpeed(1.25), 1.5);
+  assert.equal(nextPlaybackSpeed(1.5), 2);
+  assert.equal(nextPlaybackSpeed(2), 1);
+  assert.equal(nextPlaybackSpeed(3), 1);
+  assert.equal(nextPlaybackSpeed(NaN), 1);
+});
+
+test("player clock formats current / total when duration is known, and current alone otherwise", () => {
+  assert.equal(formatPlayerClock(24, 71), "0:24 / 1:11");
+  assert.equal(formatPlayerClock(0, 13), "0:00 / 0:13");
+  assert.equal(formatPlayerClock(0, null), "0:00");
+  assert.equal(formatPlayerClock(0, undefined), "0:00");
+  assert.equal(formatPlayerClock(12, 0), "0:12");
+  assert.equal(formatPlayerClock(12, NaN), "0:12");
+  assert.equal(formatPlayerClock(12, Infinity), "0:12");
+  assert.equal(formatPlayerClock(-5, 71), "0:00 / 1:11");
+});
+
+test("download filename sanitizes the local call name and never allows traversal", () => {
+  assert.equal(
+    recordingDownloadFilename(CALL),
+    `recording-${CALL}.mp3`
+  );
+  assert.equal(
+    recordingDownloadFilename("../secret/path?x=1&y=2"),
+    "recording-secret-path-x-1-y-2.mp3"
+  );
+  assert.equal(recordingDownloadFilename("   "), "recording-call.mp3");
+  assert.equal(recordingDownloadFilename("..."), "recording-call.mp3");
+  const capped = recordingDownloadFilename("a".repeat(120));
+  assert.equal(capped, `recording-${"a".repeat(64)}.mp3`);
 });

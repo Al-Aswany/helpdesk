@@ -95,6 +95,43 @@ export function offerRecording(row: HistoryRow): boolean {
 }
 
 const KNOWN_OUTCOMES = new Set(["Answered", "No answer", "Cancelled", "Busy"]);
+const UNANSWERED_OUTCOMES = new Set(["No answer", "Cancelled", "Busy"]);
+
+/**
+ * Whether ZIWO's confirmed record proves the call was not answered and had zero talk time,
+ * so a recording cannot exist. Unreconciled calls, answered calls (even with 0s talk), and
+ * unfamiliar provider outcomes are never hidden.
+ */
+export function isConfirmedUnrecorded(row: HistoryRow): boolean {
+  if (!isProviderConfirmed(row)) return false;
+  if (!UNANSWERED_OUTCOMES.has(row.provider_outcome || "")) return false;
+  return row.provider_talk_seconds === 0;
+}
+
+/**
+ * Fallback length hint (in seconds) shown on an idle player before audio metadata loads:
+ * ZIWO's confirmed talk time when positive, else the browser's observed duration when answered
+ * and positive. Once audio loads, the player replaces this with the audio file's own length.
+ */
+export function recordingDurationHint(row: HistoryRow): number | null {
+  if (
+    isProviderConfirmed(row) &&
+    typeof row.provider_talk_seconds === "number" &&
+    Number.isFinite(row.provider_talk_seconds) &&
+    row.provider_talk_seconds > 0
+  ) {
+    return row.provider_talk_seconds;
+  }
+  if (
+    row.answered &&
+    typeof row.observed_duration_seconds === "number" &&
+    Number.isFinite(row.observed_duration_seconds) &&
+    row.observed_duration_seconds > 0
+  ) {
+    return row.observed_duration_seconds;
+  }
+  return null;
+}
 
 /**
  * ZIWO's outcome in words, or `null` when the row has none. A value ZIWO sent that is not one of

@@ -218,6 +218,89 @@ export function clock(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+export const PLAYBACK_SPEEDS = [1, 1.25, 1.5, 2] as const;
+export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
+
+/** Returns a positive finite length in seconds, or `null` for missing/NaN/Infinity/zero values. */
+export function validDuration(
+  value: number | null | undefined
+): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  return value;
+}
+
+/** Clamps a seek target to `[0, duration]`. Non-finite or non-positive values floor to `0`. */
+export function clampSeekTime(
+  target: number,
+  duration: number | null | undefined
+): number {
+  if (!Number.isFinite(target) || target <= 0) return 0;
+  const max = validDuration(duration);
+  if (max === null) return 0;
+  return Math.min(target, max);
+}
+
+/** Computes a relative seek (e.g. `-10` or `+10` seconds) clamped to `[0, duration]`. */
+export function stepSeekTime(
+  current: number,
+  delta: number,
+  duration: number | null | undefined
+): number {
+  const base = Number.isFinite(current) && current > 0 ? current : 0;
+  const shift = Number.isFinite(delta) ? delta : 0;
+  return clampSeekTime(base + shift, duration);
+}
+
+/** Converts a `[0, 1]` scrubber fraction into a clamped timestamp in seconds. */
+export function seekRatioToTime(
+  ratio: number,
+  duration: number | null | undefined
+): number {
+  const max = validDuration(duration);
+  if (max === null || !Number.isFinite(ratio)) return 0;
+  const clamped = Math.min(1, Math.max(0, ratio));
+  return clampSeekTime(clamped * max, max);
+}
+
+/** Progress percentage in `[0, 100]` for the timeline fill and draggable thumb. */
+export function progressPercent(
+  position: number,
+  duration: number | null | undefined
+): number {
+  const max = validDuration(duration);
+  if (max === null || !Number.isFinite(position) || position <= 0) return 0;
+  return Math.min(100, Math.max(0, (position / max) * 100));
+}
+
+/** Cycles playback speed through `1 -> 1.25 -> 1.5 -> 2 -> 1`. */
+export function nextPlaybackSpeed(current: number): PlaybackSpeed {
+  const index = PLAYBACK_SPEEDS.indexOf(current as PlaybackSpeed);
+  if (index === -1) return PLAYBACK_SPEEDS[0];
+  return PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length]!;
+}
+
+/** `m:ss / m:ss` when total length is known, otherwise `m:ss` for the current position. */
+export function formatPlayerClock(
+  position: number,
+  duration?: number | null
+): string {
+  const current = clock(position);
+  const total = validDuration(duration);
+  return total !== null ? `${current} / ${clock(total)}` : current;
+}
+
+/** Builds a safe local `.mp3` download filename from the local call-log name. */
+export function recordingDownloadFilename(call: string): string {
+  const cleaned = (call || "")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return `recording-${cleaned || "call"}.mp3`;
+}
+
 /**
  * At most one recording plays at a time. A player that starts claims playback and the one that
  * had it is paused; releasing never pauses anyone else.

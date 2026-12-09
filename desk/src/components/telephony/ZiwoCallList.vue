@@ -120,7 +120,18 @@
         Only a finished call can have a recording. Whether one exists is learned by trying to
         play it; nothing here says a recording exists, or what the call's outcome was.
       -->
-      <ZiwoRecordingPlayer v-if="hasEnded(row)" :call="row.name" />
+      <span
+        v-if="hasEnded(row) && isConfirmedUnrecorded(row)"
+        class="block pt-0.5 text-ink-gray-5"
+        data-testid="ziwo-call-no-recording"
+      >
+        {{ __("No recording") }}
+      </span>
+      <ZiwoRecordingPlayer
+        v-else-if="hasEnded(row)"
+        :call="row.name"
+        :duration="recordingDurationHint(row)"
+      />
       <slot name="actions" :row="row" />
     </li>
   </ul>
@@ -131,7 +142,9 @@ import {
   canCheck,
   checkResultText,
   formatDuration,
+  isConfirmedUnrecorded,
   isProviderConfirmed,
+  recordingDurationHint,
   providerDurations,
   providerOutcomeLabel,
   reconciliationBadge,
