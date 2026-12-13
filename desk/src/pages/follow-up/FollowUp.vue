@@ -42,18 +42,23 @@
       >
         {{ __("Loading follow-up queue…") }}
       </p>
-      <p
+      <div
         v-else-if="queue.error"
         role="alert"
-        class="py-6 text-base text-ink-gray-7"
+        class="flex flex-wrap items-center gap-3 py-6 text-base text-ink-red-6"
+        data-testid="follow-up-error"
       >
-        {{
-          queue.error.messages?.[0] || __("Could not load the follow-up queue.")
-        }}
-      </p>
+        <span>
+          {{
+            queue.error.messages?.[0] || __("Could not load the follow-up queue.")
+          }}
+        </span>
+        <Button size="sm" :label="__('Retry')" @click="load()" />
+      </div>
       <p
         v-else-if="!queue.data?.rows.length"
         class="py-6 text-base text-ink-gray-6"
+        data-testid="follow-up-empty"
       >
         {{ emptyMessage }}
       </p>
@@ -61,7 +66,27 @@
         <thead
           class="sticky top-0 border-b border-outline-gray-2 bg-surface-white text-ink-gray-7"
         >
-          <tr v-if="view === 'unassigned'">
+          <tr v-if="view === 'my_tickets'">
+            <th class="py-3 pe-4 font-medium" scope="col">
+              {{ __("Ticket") }}
+            </th>
+            <th class="py-3 pe-4 font-medium" scope="col">
+              {{ __("Customer") }}
+            </th>
+            <th class="py-3 pe-4 font-medium" scope="col">
+              {{ __("Contact") }}
+            </th>
+            <th class="py-3 pe-4 font-medium" scope="col">
+              {{ __("Status") }}
+            </th>
+            <th class="py-3 pe-4 font-medium" scope="col">
+              {{ __("First response due") }}
+            </th>
+            <th class="py-3 font-medium" scope="col">
+              {{ __("Updated") }}
+            </th>
+          </tr>
+          <tr v-else-if="view === 'unassigned'">
             <th class="py-3 pe-4 font-medium" scope="col">
               {{ __("Ticket") }}
             </th>
@@ -92,7 +117,73 @@
             </th>
           </tr>
         </thead>
-        <tbody v-if="view === 'unassigned'">
+        <tbody v-if="view === 'my_tickets'" data-testid="follow-up-my-tickets">
+          <tr
+            v-for="row in ticketRows"
+            :key="row.name"
+            class="cursor-pointer border-b border-outline-gray-1 align-top transition-colors hover:bg-surface-gray-1"
+            :data-testid="`follow-up-ticket-${row.name}`"
+            @click="openTicket(row.name)"
+          >
+            <td class="max-w-96 py-3 pe-4">
+              <div class="flex items-start gap-1.5">
+                <ChannelIcon
+                  v-if="row._ticket_channel"
+                  :name="row._ticket_channel.icon"
+                  :label="row._ticket_channel.label"
+                  class="mt-0.5 size-4 shrink-0 text-ink-gray-6"
+                />
+                <div class="min-w-0 flex-1">
+                  <RouterLink
+                    :to="ticketRoute(row.name)"
+                    class="font-medium text-ink-gray-9 underline"
+                    @click.stop
+                  >
+                    #{{ row.name }} <span dir="auto">{{ row.subject }}</span>
+                  </RouterLink>
+                  <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-gray-6">
+                    <span v-if="row.priority">{{ __(row.priority) }}</span>
+                    <span v-if="row._ticket_channel?.label">
+                      {{ row._ticket_channel.label }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td class="py-3 pe-4">{{ row.customer || "—" }}</td>
+            <td class="py-3 pe-4">
+              {{ formatFollowUpContactLabel(row) || "—" }}
+            </td>
+            <td class="py-3 pe-4">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <IndicatorIcon
+                  v-if="statusIndicatorClass(row.status)"
+                  :class="statusIndicatorClass(row.status)"
+                />
+                <span>{{ statusDisplayLabel(row.status) }}</span>
+                <Badge
+                  v-if="isTicketAwaitingAgentReply(row)"
+                  :label="__('Needs reply')"
+                  theme="red"
+                  variant="subtle"
+                  size="sm"
+                  data-testid="follow-up-needs-reply"
+                />
+              </div>
+            </td>
+            <td class="whitespace-nowrap py-3 pe-4">
+              {{
+                !row.first_responded_on && row.response_by
+                  ? formatTime(row.response_by)
+                  : "—"
+              }}
+            </td>
+            <td class="whitespace-nowrap py-3">
+              {{ row.modified ? formatTime(row.modified) : formatTime(row.creation) }}
+            </td>
+          </tr>
+        </tbody>
+        <tbody v-else-if="view === 'unassigned'">
           <tr
             v-for="row in ticketRows"
             :key="row.name"
@@ -329,11 +420,21 @@
 </template>
 
 <script setup lang="ts">
+import ChannelIcon from "@/components/channel/ChannelIcon.vue";
+import IndicatorIcon from "@/components/icons/IndicatorIcon.vue";
 import LayoutHeader from "@/components/LayoutHeader.vue";
+import { useTicketStatusStore } from "@/stores/ticketStatus";
 import { useUserStore } from "@/stores/user";
 import { __ } from "@/translation";
+import {
+  followUpTicketRoute,
+  formatFollowUpContactLabel,
+  formatFollowUpTabLabel,
+  isTicketAwaitingAgentReply,
+} from "@/utils/followUpTickets";
 import dayjs from "dayjs";
 import {
+  Badge,
   Button,
   createResource,
   Dialog,
@@ -345,7 +446,7 @@ import {
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
-type View = "pending" | "completed" | "unassigned";
+type View = "pending" | "my_tickets" | "completed" | "unassigned";
 type Action = "create" | "claim" | "assign" | "reschedule" | "complete";
 interface CallbackRow {
   name: string;
@@ -363,12 +464,24 @@ interface CallbackRow {
 interface TicketRow {
   name: string;
   subject: string;
+  customer?: string;
+  contact?: string;
+  contact_label?: string;
   priority: string;
   agent_group?: string;
   status: string;
+  status_category?: string;
   creation: string;
+  modified?: string;
   first_responded_on?: string;
   response_by?: string;
+  resolution_by?: string;
+  agreement_status?: string;
+  _ticket_channel?: {
+    key: string;
+    label: string;
+    icon: string | null;
+  } | null;
 }
 interface QueuePage {
   rows: (CallbackRow | TicketRow)[];
@@ -378,11 +491,17 @@ interface QueuePage {
   now: string;
   can_manage: boolean;
   current_user: string;
+  counts?: {
+    pending?: number;
+    my_tickets?: number;
+    unassigned?: number;
+  };
 }
 
 const route = useRoute();
 const router = useRouter();
 const users = useUserStore();
+const { getStatus } = useTicketStatusStore();
 const view = ref<View>("pending");
 const start = ref(0);
 const queue = createResource({
@@ -407,15 +526,32 @@ const emptyMessage = computed(
   () =>
     ({
       pending: __("No pending callbacks."),
+      my_tickets: __("No pending tickets assigned to you."),
       completed: __("No completed callbacks."),
       unassigned: __("No unresolved tickets without an assignment."),
     }[view.value])
 );
-const tabs = [
-  { label: __("Callbacks"), value: "pending" },
-  { label: __("Completed"), value: "completed" },
-  { label: __("Unassigned tickets"), value: "unassigned" },
-];
+const tabs = computed(() => {
+  const counts = queue.data?.counts;
+  return [
+    {
+      label: formatFollowUpTabLabel(__("Callbacks"), counts?.pending),
+      value: "pending",
+    },
+    {
+      label: formatFollowUpTabLabel(__("My tickets"), counts?.my_tickets),
+      value: "my_tickets",
+    },
+    {
+      label: formatFollowUpTabLabel(
+        __("Unassigned tickets"),
+        counts?.unassigned
+      ),
+      value: "unassigned",
+    },
+    { label: __("Completed"), value: "completed" },
+  ];
+});
 
 const dialogOpen = ref(false);
 const action = ref<Action>("create");
@@ -457,7 +593,19 @@ const dialogTitle = computed(
 );
 
 function ticketRoute(ticketId: string) {
-  return { name: "TicketAgent", params: { ticketId } };
+  return followUpTicketRoute(ticketId);
+}
+
+function openTicket(ticketId: string) {
+  void router.push(ticketRoute(ticketId));
+}
+
+function statusDisplayLabel(statusName: string) {
+  return getStatus(statusName)?.label_agent || __(statusName);
+}
+
+function statusIndicatorClass(statusName: string) {
+  return getStatus(statusName)?.parsed_color || "";
 }
 
 function contactRoute(row: CallbackRow) {

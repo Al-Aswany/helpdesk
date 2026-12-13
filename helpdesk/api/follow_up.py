@@ -3,9 +3,12 @@ from uuid import UUID
 
 import frappe
 from frappe import _
-from frappe.query_builder import Order
+from frappe.query_builder import Case, CustomFunction, Order
+from frappe.query_builder.functions import Coalesce, Count
 from frappe.utils import cint, get_datetime, get_system_timezone, now_datetime
 
+from helpdesk.api.channel import channel_presentation, ticket_channel_field
+from helpdesk.api.doc import _enrich_ticket_contact_labels, _is_synthetic_contact_text
 from helpdesk.utils import agent_only, is_agent, is_agent_manager
 
 CALLBACK = "HD Callback"
@@ -30,38 +33,31 @@ CALLBACK_FIELDS = (
 
 @frappe.whitelist(methods=["GET"])
 @agent_only
+def get_my_pending_tickets(start: int = 0) -> dict:
+    """All non-resolved/non-closed tickets assigned to the logged-in agent."""
+    return get_queue(view="my_tickets", start=start)
+
+
+@frappe.whitelist(methods=["GET"])
+@agent_only
 def get_queue(view: str = "pending", start: int = 0) -> dict:
     user = frappe.session.user
     manager = is_agent_manager(user)
     start = max(0, cint(start))
     if view == "unassigned":
         rows = _unassigned_tickets(start)
+    elif view == "my_tickets":
+        rows = _my_pending_tickets(user, start)
     elif view in ("pending", "completed"):
-        callback = frappe.qb.DocType(CALLBACK)
-        has_ticket = callback.ticket.notnull() & (callback.ticket != "")
-        is_unassigned = callback.assigned_agent.isnull() | (
-            callback.assigned_agent == ""
-        )
-        visible_ticket = frappe.qb.get_query(
-            TICKET, fields=["name"], ignore_permissions=False
-        )
-        query = (
-            frappe.qb.from_(callback)
-            .select(*(callback[field] for field in CALLBACK_FIELDS))
-            .where(~has_ticket | callback.ticket.isin(visible_ticket))
-        )
-        if not manager:
-            query = query.where(
-                (callback.assigned_agent == user) | (is_unassigned & has_ticket)
-            )
+        query = _callback_query(user, manager, completed=(view == "completed"))
         if view == "pending":
-            query = query.where(callback.completed_at.isnull()).orderby(callback.due_at)
+            query = query.orderby(frappe.qb.DocType(CALLBACK).due_at)
         else:
-            query = query.where(callback.completed_at.notnull()).orderby(
-                callback.completed_at, order=Order.desc
+            query = query.orderby(
+                frappe.qb.DocType(CALLBACK).completed_at, order=Order.desc
             )
         rows = (
-            query.orderby(callback.name)
+            query.orderby(frappe.qb.DocType(CALLBACK).name)
             .offset(start)
             .limit(PAGE_SIZE + 1)
             .run(as_dict=True)
@@ -78,10 +74,158 @@ def get_queue(view: str = "pending", start: int = 0) -> dict:
         "now": now_datetime(),
         "can_manage": manager,
         "current_user": user,
+        "counts": _queue_counts(user, manager),
     }
 
 
-def _unassigned_tickets(start: int) -> list:
+def _callback_query(user: str, manager: bool, *, completed: bool, count_only: bool = False):
+    callback = frappe.qb.DocType(CALLBACK)
+    has_ticket = callback.ticket.notnull() & (callback.ticket != "")
+    is_unassigned = callback.assigned_agent.isnull() | (callback.assigned_agent == "")
+    visible_ticket = frappe.qb.get_query(
+        TICKET, fields=["name"], ignore_permissions=False
+    )
+    query = frappe.qb.from_(callback)
+    if count_only:
+        query = query.select(Count(callback.name).as_("total"))
+    else:
+        query = query.select(*(callback[field] for field in CALLBACK_FIELDS))
+    query = query.where(~has_ticket | callback.ticket.isin(visible_ticket))
+    if not manager:
+        query = query.where(
+            (callback.assigned_agent == user) | (is_unassigned & has_ticket)
+        )
+    if completed:
+        query = query.where(callback.completed_at.notnull())
+    else:
+        query = query.where(callback.completed_at.isnull())
+    return query
+
+
+def _final_ticket_statuses():
+    status = frappe.qb.DocType("HD Ticket Status")
+    return (
+        frappe.qb.from_(status)
+        .select(status.name)
+        .where(
+            status.category.isin(("Resolved", "Closed"))
+            | status.name.isin(("Resolved", "Closed"))
+        )
+    )
+
+
+def _open_ticket_statuses():
+    status = frappe.qb.DocType("HD Ticket Status")
+    return (
+        frappe.qb.from_(status)
+        .select(status.name)
+        .where((status.category == "Open") | (status.name == "Open"))
+    )
+
+
+def _my_pending_tickets_condition(user: str):
+    ticket = frappe.qb.DocType(TICKET)
+    todo = frappe.qb.DocType("ToDo")
+    locate = CustomFunction("LOCATE", ["needle", "haystack"])
+    assigned_to_me = (
+        frappe.qb.from_(todo)
+        .select(todo.reference_name)
+        .where(
+            (todo.reference_type == TICKET)
+            & (todo.status == "Open")
+            & (todo.allocated_to == user)
+            & todo.reference_name.notnull()
+        )
+    )
+    in_assign_json = locate(f'"{user}"', Coalesce(ticket._assign, "")) > 0
+    return (
+        (ticket.is_merged == 0)
+        & ticket.status.notin(_final_ticket_statuses())
+        & ticket.status.notin(("Resolved", "Closed"))
+        & (ticket.name.isin(assigned_to_me) | in_assign_json)
+    )
+
+
+def _my_pending_tickets(user: str, start: int) -> list:
+    """All non-resolved/non-closed tickets assigned to ``user``.
+
+    Deterministic triage sort order:
+    1. Open / customer-replied tickets (awaiting agent reply) before Paused/Replied tickets.
+    2. Among Open tickets, unfulfilled First Response SLA tickets first, earliest ``response_by`` first.
+    3. Most recently modified first (``modified DESC``), then ``name DESC``.
+    """
+    ticket = frappe.qb.DocType(TICKET)
+    open_statuses = _open_ticket_statuses()
+    fields = [
+        "name",
+        "subject",
+        "customer",
+        "contact",
+        "raised_by",
+        "status",
+        "priority",
+        "agent_group",
+        "creation",
+        "modified",
+        "response_by",
+        "first_responded_on",
+        "resolution_by",
+        "agreement_status",
+    ]
+    channel_fieldname = ticket_channel_field()
+    if (
+        channel_fieldname
+        and frappe.get_meta(TICKET).has_field(channel_fieldname)
+        and channel_fieldname not in fields
+    ):
+        fields.append(channel_fieldname)
+
+    is_open = ticket.status.isin(open_statuses)
+    needs_first_response = (
+        is_open & ticket.first_responded_on.isnull() & ticket.response_by.notnull()
+    )
+    actionable_rank = Case().when(is_open, 0).else_(1)
+    sla_rank = Case().when(needs_first_response, 0).else_(1)
+    sla_due = Case().when(needs_first_response, ticket.response_by).else_(None)
+
+    rows = (
+        frappe.qb.get_query(
+            TICKET,
+            fields=fields,
+            ignore_permissions=False,
+        )
+        .where(_my_pending_tickets_condition(user))
+        .orderby(actionable_rank, order=Order.asc)
+        .orderby(sla_rank, order=Order.asc)
+        .orderby(sla_due, order=Order.asc)
+        .orderby(ticket.modified, order=Order.desc)
+        .orderby(ticket.name, order=Order.desc)
+        .offset(start)
+        .limit(PAGE_SIZE + 1)
+        .run(as_dict=True)
+    )
+
+    page_rows = rows[:PAGE_SIZE]
+    if page_rows:
+        status_categories = dict(
+            frappe.get_all(
+                "HD Ticket Status",
+                fields=["name", "category"],
+                as_list=True,
+            )
+        )
+        _enrich_ticket_contact_labels(page_rows, strip_raised_by=True)
+        for row in page_rows:
+            row["contact_label"] = row.pop("_contact_label", "")
+            row["status_category"] = status_categories.get(row.get("status"), "")
+            if channel_fieldname:
+                row["_ticket_channel"] = channel_presentation(
+                    row.get(channel_fieldname)
+                )
+    return rows
+
+
+def _unassigned_tickets_condition():
     ticket = frappe.qb.DocType(TICKET)
     status = frappe.qb.DocType("HD Ticket Status")
     todo = frappe.qb.DocType("ToDo")
@@ -102,6 +246,45 @@ def _unassigned_tickets(start: int) -> list:
         )
     )
     return (
+        ticket.status.isin(unresolved)
+        & (ticket.is_merged == 0)
+        & ticket.name.notin(assigned)
+    )
+
+
+def _queue_counts(user: str, manager: bool) -> dict[str, int]:
+    ticket = frappe.qb.DocType(TICKET)
+    pending_row = _callback_query(user, manager, completed=False, count_only=True).run(
+        as_dict=True
+    )
+    my_tickets_row = (
+        frappe.qb.get_query(
+            TICKET,
+            fields=[Count(ticket.name).as_("total")],
+            ignore_permissions=False,
+        )
+        .where(_my_pending_tickets_condition(user))
+        .run(as_dict=True)
+    )
+    unassigned_row = (
+        frappe.qb.get_query(
+            TICKET,
+            fields=[Count(ticket.name).as_("total")],
+            ignore_permissions=False,
+        )
+        .where(_unassigned_tickets_condition())
+        .run(as_dict=True)
+    )
+    return {
+        "pending": int((pending_row[0].total if pending_row else 0) or 0),
+        "my_tickets": int((my_tickets_row[0].total if my_tickets_row else 0) or 0),
+        "unassigned": int((unassigned_row[0].total if unassigned_row else 0) or 0),
+    }
+
+
+def _unassigned_tickets(start: int) -> list:
+    ticket = frappe.qb.DocType(TICKET)
+    return (
         frappe.qb.get_query(
             TICKET,
             fields=[
@@ -116,11 +299,7 @@ def _unassigned_tickets(start: int) -> list:
             ],
             ignore_permissions=False,
         )
-        .where(
-            ticket.status.isin(unresolved)
-            & (ticket.is_merged == 0)
-            & ticket.name.notin(assigned)
-        )
+        .where(_unassigned_tickets_condition())
         .orderby(ticket.creation, ticket.name)
         .offset(start)
         .limit(PAGE_SIZE + 1)
@@ -457,18 +636,24 @@ def _attach_contact_labels(rows: list) -> None:
     names = sorted({row.get("contact") for row in rows if row.get("contact")})
     if not names or not frappe.has_permission("Contact", "read"):
         return
-    labels = {
-        row.name: row.full_name or row.name
-        for row in frappe.get_list(
-            "Contact",
-            filters={"name": ["in", names]},
-            fields=["name", "full_name"],
-            limit=len(names),
-        )
-    }
+    labels = {}
+    for row in frappe.get_list(
+        "Contact",
+        filters={"name": ["in", names]},
+        fields=["name", "full_name"],
+        limit=len(names),
+    ):
+        candidate = (row.full_name or "").strip()
+        if candidate and not _is_synthetic_contact_text(candidate):
+            labels[row.name] = candidate
+        elif not _is_synthetic_contact_text(row.name):
+            labels[row.name] = row.name
+        else:
+            labels[row.name] = ""
     for row in rows:
         if row.get("contact"):
-            row["contact_label"] = labels.get(row.contact) or row.contact
+            fallback = "" if _is_synthetic_contact_text(row.contact) else row.contact
+            row["contact_label"] = labels.get(row.contact, fallback)
 
 
 def _refresh_outreach(contact: str | None) -> None:

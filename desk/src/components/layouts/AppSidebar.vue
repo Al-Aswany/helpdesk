@@ -147,7 +147,7 @@ const router = useRouter();
 const device = useDevice();
 const notificationStore = useNotificationStore();
 const sidebarStore = useSidebarStore();
-const { isCallingEnabled } = storeToRefs(useTelephonyStore());
+const { canViewCallLogs } = storeToRefs(useTelephonyStore());
 const { pinnedViews, publicViews, viewActions, handleView } = useView();
 
 // Local modal state for the per-view kebab menu (edit/duplicate). The action
@@ -195,7 +195,7 @@ function selectItem(key: string, to: RouteLocationRaw, onSelect?: () => void) {
 const auth = useAuthStore();
 const navItems = computed(() => {
   return agentPortalSidebarOptions
-    .filter((item) => isCallingEnabled.value || item.to !== "CallLogs")
+    .filter((item) => canViewCallLogs.value || item.to !== "CallLogs")
     .filter((item) => auth.isAgent || item.to !== "FollowUp")
     .map((option, index) => ({
       label: option.label,

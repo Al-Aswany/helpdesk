@@ -72,13 +72,14 @@ import {
   usePageMeta,
 } from "frappe-ui";
 import { storeToRefs } from "pinia";
-import { computed, h, ref } from "vue";
+import { computed, h, ref, watch } from "vue";
 import CallLogDetailModal from "./CallLogDetailModal.vue";
 import CallLogModal from "./CallLogModal.vue";
 import ZiwoCallLogs from "./ZiwoCallLogs.vue";
 import { statusColorMap, statusLabelMap } from "./utils";
 import { PhoneIcon } from "@/components/icons";
 import { useTelephonyStore } from "@/stores/telephony";
+import { shouldAutoSelectZiwoView } from "@/utils/callLogsAccess";
 import { __ } from "@/translation";
 
 const showCallLogModal = ref(false);
@@ -93,6 +94,8 @@ const listViewRef = ref(null);
 // other.
 const telephonyStore = useTelephonyStore();
 const {
+  isTwilioEnabled,
+  isExotelEnabled,
   isZiwoEnabled,
   isZiwoConnectorEnabled,
   ziwoCanViewAllCalls,
@@ -106,6 +109,23 @@ const canUseZiwoView = computed(
     (isZiwoConnectorEnabled.value && ziwoCanViewAllCalls.value)
 );
 const chosenView = ref<LogView | null>(null);
+watch(
+  [ziwoStatusLoaded, canUseZiwoView, isTwilioEnabled, isExotelEnabled],
+  () => {
+    if (
+      shouldAutoSelectZiwoView({
+        ziwoStatusLoaded: ziwoStatusLoaded.value,
+        canUseZiwoView: canUseZiwoView.value,
+        isTwilioEnabled: isTwilioEnabled.value,
+        isExotelEnabled: isExotelEnabled.value,
+        chosenView: chosenView.value,
+      })
+    ) {
+      chosenView.value = "ziwo";
+    }
+  },
+  { immediate: true }
+);
 const activeView = computed<LogView>(() => {
   if (!canUseZiwoView.value) return "standard";
   return chosenView.value ?? (isZiwoEnabled.value ? "ziwo" : "standard");

@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { call } from "frappe-ui";
+import { canViewCallLogsTab } from "@/utils/callLogsAccess";
 
 interface MakeCallParams {
   number?: string;
@@ -64,6 +65,11 @@ export const useTelephonyStore = defineStore("telephony", {
       docname: "",
     },
   }),
+  getters: {
+    canViewCallLogs(state): boolean {
+      return canViewCallLogsTab(state);
+    },
+  },
   actions: {
     setMakeCall(value: (params: MakeCallParams) => void) {
       this.callMethod = value;
