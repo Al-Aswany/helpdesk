@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildMessageActivities,
+  formatOutboundFailure,
   formatWindowLeft,
   hasAwaitingReceiptRows,
   hasOpenReceiptWatch,
@@ -588,4 +589,53 @@ test("instagram accepts one jpeg or png inside the image limit", () => {
     ),
     "size"
   );
+});
+
+test("WhatsApp failure codes map to clear sanitized agent messages", () => {
+  const cases: Array<[string, RegExp]> = [
+    ["131026", /undeliverable.*131026/i],
+    ["131049", /marketing or engagement.*131049/i],
+    ["131047", /24-hour.*template.*131047/i],
+    ["131042", /payment or billing.*131042/i],
+    ["131051", /unsupported.*131051/i],
+    ["132000", /parameter count.*132000/i],
+    ["132001", /template does not exist.*132001/i],
+  ];
+  for (const [code, pattern] of cases) {
+    const v = outboundView(
+      outbound({
+        state: "Failed",
+        reason: "delivery_failed",
+        failure_code: code,
+        failure_title: "Raw Meta title",
+        error_summary: null,
+      })
+    );
+    assert.equal(v.tone, "red");
+    assert.match(v.detail, pattern);
+    assert.doesNotMatch(v.detail, /kept so you can try again/i);
+  }
+
+  // Fallback sanitizes tokens, phone numbers, and internal URLs
+  const sanitized = formatOutboundFailure({
+    failure_code: "139999",
+    failure_title:
+      "Error at https://internal.inchaa.local/x with Bearer EAAtoken1234567890123456 for +971501234567",
+    error_summary: null,
+    reason: "delivery_failed",
+  });
+  assert.doesNotMatch(sanitized, /internal\.inchaa\.local/);
+  assert.doesNotMatch(sanitized, /EAAtoken/);
+  assert.doesNotMatch(sanitized, /971501234567/);
+  assert.match(sanitized, /139999/);
+
+  // Delivery failed without code/title still explains delivery failed rather than generic kept text
+  const genericDelivery = outboundView(
+    outbound({
+      state: "Failed",
+      reason: "delivery_failed",
+      error_summary: null,
+    })
+  );
+  assert.match(genericDelivery.detail, /could not deliver/i);
 });

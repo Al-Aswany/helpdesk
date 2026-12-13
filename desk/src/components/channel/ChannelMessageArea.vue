@@ -74,15 +74,20 @@
         {{ activity.content }}
       </p>
 
-      <p
+      <div
         v-if="view && showDetail"
-        class="text-p-sm"
+        class="flex items-start gap-1.5 text-p-sm"
         :class="detailClass"
         :role="view.tone === 'red' ? 'alert' : 'status'"
         data-testid="channel-message-detail"
       >
+        <LucideAlertCircle
+          v-if="view.tone === 'red'"
+          class="mt-0.5 size-3.5 shrink-0"
+          aria-hidden="true"
+        />
         <span dir="auto">{{ view.detail }}</span>
-      </p>
+      </div>
 
       <div v-if="canReuse">
         <Button
@@ -128,6 +133,7 @@ import type { ChatActivity } from "@/types";
 import { dateFormat, dateTooltipFormat, timeAgo } from "@/utils";
 import { Badge, Button, Tooltip } from "frappe-ui";
 import { computed, type PropType } from "vue";
+import LucideAlertCircle from "~icons/lucide/alert-circle";
 import LucideArrowDownLeft from "~icons/lucide/arrow-down-left";
 import LucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import ChannelIcon from "./ChannelIcon.vue";
@@ -182,7 +188,7 @@ const showDetail = computed(
 const detailClass = computed(() => {
   switch (view.value?.tone) {
     case "red":
-      return "text-ink-red-6";
+      return "rounded-4 border border-outline-red-2 bg-surface-red-1 px-2.5 py-1.5 text-ink-red-7";
     case "orange":
       return "text-ink-amber-8";
     default:

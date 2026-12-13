@@ -40,6 +40,8 @@ _OUTBOUND_FIELDS = (
     "state",
     "reason",
     "error_summary",
+    "failure_code",
+    "failure_title",
     "communication",
     "body",
     "requested_by",

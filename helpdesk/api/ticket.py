@@ -79,14 +79,72 @@ def assign_ticket_to_agent(ticket_id, agent_id=None):
     return ticket_doc
 
 
-@frappe.whitelist()
-def delete_ticket(name: str):
-    """Delete a ticket even if other documents link to it.
-    Administrator user only."""
-    if not is_admin():
+def can_delete_ticket(user: str | None = None) -> bool:
+    """Only Administrator, System Manager, and active Agent Manager may delete tickets."""
+    user = user or frappe.session.user
+    if not user or user == "Guest":
+        return False
+    if is_admin(user):
+        return True
+    roles = set(frappe.get_roles(user))
+    if "System Manager" in roles:
+        return True
+    if "Agent Manager" in roles:
+        if frappe.db.get_value("HD Agent", user, "is_active") == 0:
+            return False
+        return True
+    return False
+
+
+def _assert_can_delete_ticket(name: str) -> None:
+    if not can_delete_ticket():
         frappe.throw(
-            msg=_("Only administrators can delete tickets."),
+            msg=_("Only System Managers and Agent Managers can delete tickets."),
             title=_("Not Allowed"),
             exc=frappe.PermissionError,
         )
+    if not name or not frappe.db.exists("HD Ticket", name):
+        frappe.throw(_("Ticket {0} not found.").format(name), frappe.DoesNotExistError)
+    roles = set(frappe.get_roles(frappe.session.user))
+    if not is_admin() and "System Manager" not in roles:
+        frappe.has_permission("HD Ticket", "delete", doc=name, throw=True)
+
+
+@frappe.whitelist()
+def delete_ticket(name: str):
+    """Delete a ticket cleanly. System Manager and Agent Manager only."""
+    _assert_can_delete_ticket(name)
     frappe.delete_doc("HD Ticket", name, force=True, ignore_permissions=True)
+
+
+@frappe.whitelist()
+def delete_tickets(names: list[str] | str) -> dict:
+    """Bulk-delete tickets cleanly. System Manager and Agent Manager only."""
+    if not can_delete_ticket():
+        frappe.throw(
+            msg=_("Only System Managers and Agent Managers can delete tickets."),
+            title=_("Not Allowed"),
+            exc=frappe.PermissionError,
+        )
+    parsed = frappe.parse_json(names) if isinstance(names, str) else names
+    if not isinstance(parsed, list):
+        frappe.throw(_("Ticket list must be a list of ticket IDs."), frappe.ValidationError)
+
+    unique_names = list(dict.fromkeys(str(item).strip() for item in parsed if str(item or "").strip()))
+    deleted: list[str] = []
+    failed: list[dict[str, str]] = []
+
+    for idx, ticket_name in enumerate(unique_names):
+        savepoint = f"delete_ticket_{idx}"
+        frappe.db.savepoint(savepoint)
+        try:
+            _assert_can_delete_ticket(ticket_name)
+            frappe.delete_doc("HD Ticket", ticket_name, force=True, ignore_permissions=True)
+            frappe.db.release_savepoint(savepoint)
+            deleted.append(ticket_name)
+        except Exception as exc:
+            frappe.db.rollback(save_point=savepoint)
+            message = str(exc) or _("Failed to delete ticket.")
+            failed.append({"name": ticket_name, "error": message})
+
+    return {"deleted": deleted, "failed": failed}

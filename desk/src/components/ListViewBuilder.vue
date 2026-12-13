@@ -273,6 +273,41 @@
     :icon="emptyState.icon"
     :description="emptyState.description"
   />
+  <Dialog
+    v-model:open="showBulkDeleteDialog"
+    :title="__('Delete')"
+    size="md"
+    data-testid="bulk-delete-dialog"
+  >
+    <template #default>
+      <p class="text-p-base text-ink-gray-7">
+        {{
+          __("Are you sure you want to delete {0} item(s)?", [
+            pendingBulkDeleteSelections.size,
+          ])
+        }}
+      </p>
+    </template>
+    <template #actions>
+      <div class="flex justify-end gap-2">
+        <Button
+          variant="subtle"
+          :label="__('Cancel')"
+          :disabled="isBulkDeleting"
+          @click="showBulkDeleteDialog = false"
+        />
+        <Button
+          variant="solid"
+          theme="red"
+          icon-left="lucide-trash-2"
+          :label="__('Delete')"
+          :loading="isBulkDeleting"
+          data-testid="confirm-bulk-delete"
+          @click="confirmBulkDelete"
+        />
+      </div>
+    </template>
+  </Dialog>
 </template>
 
 <script setup lang="ts">
@@ -311,11 +346,20 @@ import { capture } from "@/telemetry";
 import { __ } from "@/translation";
 import { View, ViewType } from "@/types";
 import { getIcon } from "@/utils";
+import {
+  canDeleteTickets,
+  extractDeleteErrorMessage,
+  formatBulkDeleteFeedback,
+  type BulkDeleteResult,
+} from "@/utils/ticketDelete";
 import { useStorage } from "@vueuse/core";
 import {
   Avatar,
+  Button,
+  call,
   createResource,
   dayjsLocal,
+  Dialog,
   Dropdown,
   frappeRequest,
   Rating,
@@ -323,6 +367,7 @@ import {
   toast,
   Tooltip,
 } from "frappe-ui";
+import { storeToRefs } from "pinia";
 import {
   Icon as SpriteIcon,
   ListFooter,
@@ -387,9 +432,18 @@ const props = defineProps<P>();
 const emit = defineEmits<E>();
 const route = useRoute();
 const router = useRouter();
-const { isManager } = useAuthStore();
+const { isAdmin, isManager } = storeToRefs(useAuthStore());
+const canBulkDelete = computed(() =>
+  props.options.doctype === "HD Ticket"
+    ? canDeleteTickets({ isAdmin: isAdmin.value, isManager: isManager.value })
+    : Boolean(isAdmin.value || isManager.value)
+);
 const { $dialog, $socket } = globalStore();
 const { getStatus } = useTicketStatusStore();
+
+const showBulkDeleteDialog = ref(false);
+const isBulkDeleting = ref(false);
+const pendingBulkDeleteSelections = ref<Set<string>>(new Set());
 
 const listSelections = ref(new Set());
 const defaultOptions = reactive({
@@ -413,33 +467,61 @@ const defaultOptions = reactive({
       label: __("Delete"),
       icon: "lucide-trash-2",
       onClick: (selections: Set<string>) => {
-        $dialog({
-          title: __("Delete"),
-          message: __("Are you sure you want to delete {0} item(s)?", [
-            selections.size,
-          ]),
-          actions: [
-            {
-              label: __("Delete"),
-              variant: "solid",
-              theme: "red",
-              iconLeft: "lucide-trash-2",
-              onClick({ close }) {
-                handleBulkDelete(close, selections);
-              },
-            },
-          ],
-        });
+        if (!canBulkDelete.value || !selections.size) return;
+        pendingBulkDeleteSelections.value = new Set(selections);
+        showBulkDeleteDialog.value = true;
       },
-      condition: () => isManager,
+      condition: () => canBulkDelete.value,
     },
   ],
 });
 
-function handleBulkDelete(hide: Function, selections: Set<string>) {
+async function confirmBulkDelete() {
+  if (isBulkDeleting.value) return;
+  const selections = new Set(pendingBulkDeleteSelections.value);
+  if (!selections.size) {
+    showBulkDeleteDialog.value = false;
+    return;
+  }
+  isBulkDeleting.value = true;
+  try {
+    await handleBulkDelete(() => {
+      showBulkDeleteDialog.value = false;
+    }, selections);
+  } finally {
+    isBulkDeleting.value = false;
+  }
+}
+
+async function handleBulkDelete(hide: Function, selections: Set<string>) {
   capture("bulk_delete" + props.options.doctype);
   const requested = Array.from(selections);
   const requestedCount = requested.length;
+
+  if (props.options.doctype === "HD Ticket") {
+    try {
+      const result = (await call("helpdesk.api.ticket.delete_tickets", {
+        names: requested,
+      })) as BulkDeleteResult;
+      const feedback = formatBulkDeleteFeedback(
+        result,
+        __("Failed to delete ticket(s).")
+      );
+      if (feedback.successMessage) {
+        toast.success(__(feedback.successMessage));
+      }
+      for (const msg of feedback.errorMessages) {
+        toast.error(msg);
+      }
+      hide();
+      reset();
+    } catch (err: unknown) {
+      toast.error(
+        extractDeleteErrorMessage(err, __("Failed to delete ticket(s)."))
+      );
+    }
+    return;
+  }
 
   const failureMessages: string[] = [];
   let successMessage = "";
@@ -471,15 +553,14 @@ function handleBulkDelete(hide: Function, selections: Set<string>) {
   // Use frappeRequest (not `call`) so per-item delete errors surfaced in
   // `_server_messages` get routed through the app's serverMessagesHandler.
   // `call` silently drops them on 200 responses.
-  frappeRequest({
-    url: "frappe.desk.reportview.delete_items",
-    params: {
-      items: JSON.stringify(requested),
-      doctype: props.options.doctype,
-    },
-  }).finally(() => {
-    $socket.off("msgprint", onBulkResult);
-
+  try {
+    await frappeRequest({
+      url: "frappe.desk.reportview.delete_items",
+      params: {
+        items: JSON.stringify(requested),
+        doctype: props.options.doctype,
+      },
+    });
     const deletedCount = requestedCount - failedCount;
 
     if (failureMessages.length > 0 && deletedCount > 0) {
@@ -503,7 +584,13 @@ function handleBulkDelete(hide: Function, selections: Set<string>) {
 
     hide();
     reset();
-  });
+  } catch (err: unknown) {
+    toast.error(
+      extractDeleteErrorMessage(err, __("Failed to delete selected item(s)."))
+    );
+  } finally {
+    $socket.off("msgprint", onBulkResult);
+  }
 }
 
 function reset() {
@@ -1012,7 +1099,7 @@ const canSaveView = computed(() => {
   let currentView: View = findView(route.query.view as string).value;
   if (currentView?.is_standard) return false;
   if (!currentView || !currentView.public) return true;
-  if (currentView.public && isManager) {
+  if (currentView.public && isManager.value) {
     return true;
   }
   return false;

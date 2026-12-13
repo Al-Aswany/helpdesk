@@ -856,6 +856,7 @@ class HDTicket(Document, CustomerEditController):
             message_id = get_string_between("<", get_message_id(), ">")
 
         try:
+            communication.flags.defer_auto_status = True
             communication.insert(ignore_permissions=True)
             capture_event("agent_replied")
 
@@ -1193,11 +1194,12 @@ class HDTicket(Document, CustomerEditController):
             self.status = self.default_open_status
 
     def set_status_category(self):
-        self.status_category = self.status_category or frappe.get_value(
-            "HD Ticket Status",
-            self.status,
-            "category",
-        )
+        if not self.status_category or self.has_value_changed("status"):
+            self.status_category = frappe.get_value(
+                "HD Ticket Status",
+                self.status,
+                "category",
+            )
 
     def get_merge_target(self):
         # Follow the chain of merged tickets to the final, non-merged ticket. Return None
@@ -1278,14 +1280,25 @@ class HDTicket(Document, CustomerEditController):
         self.inchaa_wait_requested_on = None
         return bool(armed) and not newer
 
+    def _auto_update_status_target(self) -> str | None:
+        """Return configured auto-update status when HD Settings.auto_update_status is enabled."""
+        if not cint(frappe.db.get_single_value("HD Settings", "auto_update_status")):
+            return None
+        return frappe.db.get_single_value("HD Settings", "update_status_to") or None
+
     def finish_customer_wait(self, waiting: bool):
-        """Pause after an email reply has been handed to the mail queue."""
-        if not waiting:
-            return
+        """Apply post-handoff status updates for an email reply."""
         self.reload()
-        if self.take_customer_wait():
-            self.status = "Replied"
-        self.save(ignore_permissions=True)
+        if waiting:
+            if self.take_customer_wait():
+                self.status = "Replied"
+            self.save(ignore_permissions=True)
+            return
+        if self.status_category == "Open" and not self.customer_replied_since_wait():
+            target_status = self._auto_update_status_target()
+            if target_status and target_status != self.status:
+                self.status = target_status
+                self.save(ignore_permissions=True)
 
     def on_communication_update(self, c):
         # A reply to a merged ticket belongs to its merge target; redirect it there. If no
@@ -1322,15 +1335,26 @@ class HDTicket(Document, CustomerEditController):
             # and the reply time where the original send put them.
             if c.get_doc_before_save():
                 return
+            newer_customer = self.customer_replied_since_wait()
             self.first_responded_on = (
                 self.first_responded_on or frappe.utils.now_datetime()
             )
-            if not self.customer_replied_since_wait():
+            if not newer_customer:
                 self.last_agent_response = frappe.utils.now_datetime()
-            # Channel acceptance is the successful send. Email pauses later,
-            # after the message has been handed to the mail queue.
-            if c.communication_medium == "Chat" and self.take_customer_wait():
-                self.status = "Replied"
+            # Channel acceptance is the successful send. Email pauses/auto-updates
+            # later, after the message has been handed to the mail queue.
+            if c.communication_medium == "Chat":
+                if self.take_customer_wait():
+                    self.status = "Replied"
+                elif not newer_customer and self.status_category == "Open":
+                    target_status = self._auto_update_status_target()
+                    if target_status:
+                        self.status = target_status
+            elif not getattr(c.flags, "defer_auto_status", False):
+                if not newer_customer and self.status_category == "Open":
+                    target_status = self._auto_update_status_target()
+                    if target_status:
+                        self.status = target_status
 
         # email tickets are inserted blank; set_only_once refuses the save that
         # would fill it, so write it already sanitized the way that save would

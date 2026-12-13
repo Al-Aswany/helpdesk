@@ -170,7 +170,10 @@ async function refresh(entry: Entry): Promise<OutboundRow[] | null> {
   const descriptor = currentDescriptor(entry);
   const key = descriptor?.key ?? entry.controllerKey;
   if (!key) return null;
-  const { activities } = useTicket(entry.ticketId);
+  const previousStates = new Map(
+    (descriptor?.outbound ?? []).map((row) => [row.name, row.state])
+  );
+  const { activities, ticket } = useTicket(entry.ticketId);
   const fresh = (await call("helpdesk.api.channel.get_channel", {
     ticket: entry.ticketId,
     channel: key,
@@ -178,7 +181,13 @@ async function refresh(entry: Entry): Promise<OutboundRow[] | null> {
   if (!fresh) return null;
   entry.live.value = { descriptor: fresh, base: activities.data };
   entry.controller?.observe(fresh.outbound);
-  loadMissingCommunications(entry, fresh);
+  const stateChanged = fresh.outbound.some(
+    (row) => previousStates.get(row.name) !== row.state
+  );
+  const missingComms = loadMissingCommunications(entry, fresh);
+  if (missingComms || stateChanged) {
+    ticket.reload();
+  }
   return fresh.outbound;
 }
 
@@ -186,9 +195,9 @@ async function refresh(entry: Entry): Promise<OutboundRow[] | null> {
 function loadMissingCommunications(
   entry: Entry,
   descriptor: ChannelDescriptor
-) {
+): boolean {
   const { activities } = useTicket(entry.ticketId);
-  if (activities.loading || !activities.data) return;
+  if (activities.loading || !activities.data) return false;
   const known = new Set(
     (activities.data.communications ?? []).map(
       (item: { name: string }) => item.name
@@ -200,7 +209,9 @@ function loadMissingCommunications(
     )
   ) {
     activities.reload();
+    return true;
   }
+  return false;
 }
 
 function controllerFor(entry: Entry, key: string): ReplyController {

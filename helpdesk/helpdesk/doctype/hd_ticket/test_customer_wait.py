@@ -50,12 +50,39 @@ class TestReplyAndWait(FrappeTestCase):
 		self.ticket.reload()
 		return self.ticket
 
-	def test_an_ordinary_send_keeps_the_status_even_when_auto_update_is_on(self):
+	def test_an_ordinary_send_keeps_the_status_when_auto_update_is_off(self):
+		frappe.db.set_single_value("HD Settings", "auto_update_status", 0)
 		frappe.db.set_single_value("HD Settings", "enable_reply_email_via_agent", 0)
 		self.ticket.reply_via_agent(message="<p>On it</p>", to="customer@example.com")
 		ticket = self.reload()
 		self.assertEqual(ticket.status, "Open")
 		self.assertNotEqual(ticket.agreement_status, "Paused")
+
+	def test_agent_public_reply_updates_status_to_replied_when_auto_update_is_on(self):
+		frappe.db.set_single_value("HD Settings", "enable_reply_email_via_agent", 0)
+		self.ticket.reply_via_agent(message="<p>On it</p>", to="customer@example.com")
+		ticket = self.reload()
+		self.assertEqual(ticket.status, "Replied")
+		self.assertEqual(ticket.status_category, "Paused")
+
+		# Customer reply reopens the ticket
+		chat(self.ticket.name, "Received")
+		ticket = self.reload()
+		self.assertEqual(ticket.status, "Open")
+		self.assertEqual(ticket.status_category, "Open")
+
+		# Agent Chat reply (WhatsApp/Messenger/Instagram/Platform) moves Open -> Replied
+		chat(self.ticket.name, "Sent")
+		ticket = self.reload()
+		self.assertEqual(ticket.status, "Replied")
+		self.assertEqual(ticket.status_category, "Paused")
+
+	def test_internal_comment_does_not_flip_status_or_fulfill_first_response(self):
+		self.assertIsNone(self.ticket.first_responded_on)
+		self.ticket.new_comment("<p>Internal note</p>")
+		ticket = self.reload()
+		self.assertEqual(ticket.status, "Open")
+		self.assertIsNone(ticket.first_responded_on)
 
 	def test_a_successful_wait_pauses_the_sla_and_a_customer_reply_resumes_it(self):
 		self.assertTrue(self.ticket.sla)

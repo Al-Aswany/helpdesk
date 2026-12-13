@@ -85,6 +85,41 @@
     @update="ticket.reload()"
   />
   <TicketSubjectModal v-model="showSubjectDialog" />
+  <Dialog
+    v-model:open="showDeleteDialog"
+    :title="__('Delete ticket #{0}', [ticket?.doc?.name ?? ''])"
+    size="md"
+    data-testid="delete-ticket-dialog"
+  >
+    <template #default>
+      <p class="text-p-base text-ink-gray-7">
+        {{
+          __(
+            "Are you sure you want to delete this ticket? This is an irreversible action and cannot be undone."
+          )
+        }}
+      </p>
+    </template>
+    <template #actions>
+      <div class="flex justify-end gap-2">
+        <Button
+          variant="subtle"
+          :label="__('Cancel')"
+          :disabled="isDeleting"
+          @click="showDeleteDialog = false"
+        />
+        <Button
+          variant="solid"
+          theme="red"
+          icon-left="lucide-trash-2"
+          :label="__('Delete')"
+          :loading="isDeleting"
+          data-testid="confirm-delete-ticket"
+          @click="confirmDeleteTicket"
+        />
+      </div>
+    </template>
+  </Dialog>
 </template>
 
 <script setup lang="ts">
@@ -112,13 +147,19 @@ import { CustomizationSymbol, TicketSymbol, View } from "@/types";
 import { HDTicketStatus } from "@/types/doctypes";
 import { getIcon } from "@/utils";
 import {
+  canDeleteTickets,
+  extractDeleteErrorMessage,
+} from "@/utils/ticketDelete";
+import {
   Breadcrumbs,
   Button,
   call,
   createResource,
+  Dialog,
   Dropdown,
   toast,
 } from "frappe-ui";
+import { storeToRefs } from "pinia";
 import {
   computed,
   ComputedRef,
@@ -133,8 +174,12 @@ import {
 import { useRoute, useRouter } from "vue-router";
 import { IndicatorIcon } from "../icons";
 import TicketSubjectModal from "./TicketSubjectModal.vue";
-const { isAdmin } = useAuthStore();
-const { $dialog } = globalStore();
+const { isAdmin, isManager } = storeToRefs(useAuthStore());
+const canDelete = computed(() =>
+  canDeleteTickets({ isAdmin: isAdmin.value, isManager: isManager.value })
+);
+const showDeleteDialog = ref(false);
+const isDeleting = ref(false);
 
 defineProps({
   viewers: {
@@ -204,33 +249,28 @@ function updateField(fieldname: string, value: string, callback = () => {}) {
 }
 
 function handleDeleteTicket() {
-  $dialog({
-    title: __(`Delete ticket #${ticket?.value?.name}`),
-    message: __(
-      "Are you sure you want to delete this ticket? This is an irreversible action and cannot be undone."
-    ),
-    actions: [
-      {
-        label: __("Delete"),
-        theme: "red",
-        iconLeft: "lucide-trash-2",
-        variant: "solid",
-        onClick({ close }) {
-          call("helpdesk.api.ticket.delete_ticket", {
-            name: ticket?.value?.doc.name,
-          })
-            .then(() => {
-              toast.success(__("Ticket deleted successfully."));
-              router.push({ name: "TicketsAgent" });
-            })
-            .catch((err: any) => {
-              toast.error(err || __("Failed to delete ticket."));
-            });
-          close();
-        },
-      },
-    ],
-  });
+  if (!canDelete.value) return;
+  showDeleteDialog.value = true;
+}
+
+async function confirmDeleteTicket() {
+  const ticketName = ticket?.value?.doc?.name;
+  if (!ticketName || isDeleting.value) return;
+  isDeleting.value = true;
+  try {
+    await call("helpdesk.api.ticket.delete_ticket", {
+      name: ticketName,
+    });
+    showDeleteDialog.value = false;
+    toast.success(__("Ticket deleted successfully."));
+    await router.push({ name: "TicketsAgent" });
+  } catch (err: unknown) {
+    toast.error(
+      extractDeleteErrorMessage(err, __("Failed to delete ticket."))
+    );
+  } finally {
+    isDeleting.value = false;
+  }
 }
 
 const ticketCount = createResource({
@@ -284,14 +324,14 @@ const defaultActions = computed(() => {
 });
 
 const deleteAction = computed(() => {
-  if (!isAdmin) return [];
+  if (!canDelete.value) return [];
   return [
     {
       group: __("Default actions"),
       hideLabel: true,
       options: [
         {
-          label: __("Delete"),
+          label: __("Delete Ticket"),
           icon: "lucide-trash-2",
           theme: "red",
           onClick: handleDeleteTicket,

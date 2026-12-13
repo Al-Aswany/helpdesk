@@ -27,6 +27,8 @@ export interface OutboundRow {
   state: OutboundState | string;
   reason: string | null;
   error_summary: string | null;
+  failure_code?: string | null;
+  failure_title?: string | null;
   communication: string | null;
   body: string | null;
   requested_by: string | null;
@@ -284,7 +286,7 @@ export function outboundView(
         row,
         "Failed",
         "red",
-        row.error_summary || reasonCopy(row.reason, providerLabel).detail,
+        formatOutboundFailure(row, providerLabel),
         false,
         true
       );
@@ -420,6 +422,11 @@ export function reasonCopy(
         title: `${providerLabel} rejected the message`,
         detail: `${providerLabel} did not accept this message.`,
       };
+    case "delivery_failed":
+      return {
+        title: `${providerLabel} could not deliver this message`,
+        detail: `${providerLabel} could not deliver this message to the recipient.`,
+      };
     case "unsupported_media":
     case "media_upload_failed":
       return {
@@ -456,6 +463,86 @@ export function reasonCopy(
         detail: "It was kept so you can try again.",
       };
   }
+}
+
+export const WHATSAPP_FAILURE_CODES: Record<string, string> = {
+  "130429": "WhatsApp account rate limit reached. Wait a moment and try again.",
+  "131021":
+    "Recipient phone number cannot be the same as the business WhatsApp number.",
+  "131026":
+    "Message undeliverable: recipient is not on WhatsApp, uses an unsupported number (such as a landline), or cannot receive messages right now.",
+  "131031":
+    "This WhatsApp Business Account is restricted or locked by Meta. Contact an administrator.",
+  "131042":
+    "Meta business payment or billing issue prevented delivery. Contact an administrator.",
+  "131047":
+    "The 24-hour customer reply window has expired. Send an approved WhatsApp template instead.",
+  "131048":
+    "WhatsApp spam rate limit reached. Contact an administrator before retrying.",
+  "131049":
+    "Meta did not deliver this message due to per-user marketing or engagement limits.",
+  "131051": "Unsupported message or template format rejected by WhatsApp.",
+  "131053": "Media attachment format or upload was rejected by WhatsApp.",
+  "131056":
+    "Too many messages were sent to this recipient in a short time. Wait a moment and try again.",
+  "132000":
+    "Template parameter count does not match the approved WhatsApp template.",
+  "132001":
+    "The WhatsApp template does not exist or is not approved for this language.",
+  "132005":
+    "The rendered WhatsApp template text exceeds the maximum allowed length.",
+  "132012": "A WhatsApp template parameter has an invalid format.",
+  "132015":
+    "This WhatsApp template is paused by Meta and cannot be sent right now.",
+};
+
+function sanitizeFailureText(raw: string): string {
+  return raw
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[redacted-url]")
+    .replace(/bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/\bEAA[A-Za-z0-9]{16,}/g, "[redacted-token]")
+    .replace(/\+?\d{8,}/g, "[redacted-number]")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Clear, sanitized reason for a failed outbound message.
+ * Maps known Meta WhatsApp Cloud API codes before falling back to sanitized
+ * summary/title text and finally the generic reason copy.
+ */
+export function formatOutboundFailure(
+  row: Pick<
+    OutboundRow,
+    "error_summary" | "failure_code" | "failure_title" | "reason"
+  >,
+  providerLabel = "WhatsApp"
+): string {
+  const code = (row.failure_code ?? "").trim();
+  const summary = (row.error_summary ?? "").trim();
+  const title = (row.failure_title ?? "").trim();
+
+  if (code && WHATSAPP_FAILURE_CODES[code]) {
+    return `${WHATSAPP_FAILURE_CODES[code]} (code ${code})`;
+  }
+  if (summary) {
+    const clean = sanitizeFailureText(summary);
+    if (code && !clean.toLowerCase().includes(`code ${code.toLowerCase()}`)) {
+      return `${clean} (code ${code})`;
+    }
+    return clean;
+  }
+  if (title) {
+    const clean = sanitizeFailureText(title);
+    if (code && !clean.toLowerCase().includes(`code ${code.toLowerCase()}`)) {
+      return `${clean} (code ${code})`;
+    }
+    return clean;
+  }
+  if (code) {
+    return `${providerLabel} could not deliver this message (code ${code}).`;
+  }
+  return reasonCopy(row.reason, providerLabel).detail;
 }
 
 export type AttachmentChoice = "type" | "size" | "unconfigured";

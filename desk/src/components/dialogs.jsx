@@ -9,6 +9,7 @@ export let Dialogs = {
   render() {
     return dialogs.value.map((dialog) => (
       <Dialog
+        key={dialog.key}
         title={dialog.title}
         size={dialog.size}
         icon={dialog.icon}
