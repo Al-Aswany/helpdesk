@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  areTemplateParametersComplete,
   buildMessageActivities,
   formatOutboundFailure,
   formatWindowLeft,
@@ -8,13 +9,16 @@ import {
   hasOpenReceiptWatch,
   hasPendingRows,
   htmlToPlainText,
+  isRtlTemplateLanguage,
   isTechnicalIdentity,
   outboundView,
   attachmentChoiceError,
   reasonCopy,
+  renderChannelTemplatePreview,
   replyStorageKey,
   resolveReplyChannel,
   sourceLabel,
+  templateSendFeedback,
   type ChannelDescriptor,
   type OutboundRow,
 } from "../../src/composables/ticketChannel/logic.ts";
@@ -638,4 +642,66 @@ test("WhatsApp failure codes map to clear sanitized agent messages", () => {
     })
   );
   assert.match(genericDelivery.detail, /could not deliver/i);
+});
+
+test("WhatsApp reply template preview interpolates parameters, keeps missing placeholders, and detects RTL", () => {
+  assert.equal(
+    renderChannelTemplatePreview("Hello {{1}}, ticket #{{2}} is ready.", [
+      "  Sara   Noor ",
+      "",
+    ]),
+    "Hello Sara Noor, ticket #{{2}} is ready."
+  );
+  assert.equal(
+    renderChannelTemplatePreview("مرحباً {{1}}، تم تحديث طلبك رقم {{2}}.", [
+      "أحمد",
+      "47",
+    ]),
+    "مرحباً أحمد، تم تحديث طلبك رقم 47."
+  );
+  assert.equal(renderChannelTemplatePreview("", ["a"]), "");
+
+  assert.equal(isRtlTemplateLanguage("ar"), true);
+  assert.equal(isRtlTemplateLanguage("ar_AE"), true);
+  assert.equal(isRtlTemplateLanguage("AR-SA"), true);
+  assert.equal(isRtlTemplateLanguage("en_US"), false);
+  assert.equal(isRtlTemplateLanguage("fr"), false);
+  assert.equal(isRtlTemplateLanguage(""), false);
+});
+
+test("areTemplateParametersComplete requires every positional parameter to be non-blank", () => {
+  assert.equal(areTemplateParametersComplete(0, []), true);
+  assert.equal(areTemplateParametersComplete(2, []), false);
+  assert.equal(areTemplateParametersComplete(2, ["one"]), false);
+  assert.equal(areTemplateParametersComplete(2, ["one", "   "]), false);
+  assert.equal(areTemplateParametersComplete(2, ["one", "two"]), true);
+});
+
+test("templateSendFeedback clears parameters & refreshes on success, preserves values on error", () => {
+  const ok = templateSendFeedback({ outcomeKind: "confirmed" });
+  assert.equal(ok.status, "success");
+  assert.equal(ok.clearParameters, true);
+  assert.equal(ok.shouldRefresh, true);
+
+  const saved = templateSendFeedback({ outcomeKind: "saved" });
+  assert.equal(saved.status, "success");
+  assert.equal(saved.clearParameters, true);
+  assert.equal(saved.shouldRefresh, true);
+
+  const rejected = templateSendFeedback({
+    outcomeKind: "rejected",
+    notice: { kind: "rejected", messages: ["Template is not approved."] },
+  });
+  assert.equal(rejected.status, "error");
+  assert.equal(rejected.clearParameters, false);
+  assert.match(rejected.detail, /not approved/i);
+
+  const blocked = templateSendFeedback({
+    outcomeKind: "blocked",
+    notice: { kind: "blocked", reason: "account_paused", message: null },
+    providerLabel: "WhatsApp",
+  });
+  assert.equal(blocked.status, "error");
+  assert.equal(blocked.clearParameters, false);
+  assert.ok(blocked.detail.length > 0);
 });

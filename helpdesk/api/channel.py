@@ -322,12 +322,15 @@ def _templates(rows) -> list[dict]:
             count = int(row.get("parameter_count") or 0)
         except (TypeError, ValueError):
             count = 0
+        name = _text(row.get("name"), 80)
+        language = _text(row.get("language"), 16)
+        fallback_label = f"{name} ({language})" if name and language else name
         cleaned.append(
             {
-                "name": _text(row.get("name"), 80),
-                "language": _text(row.get("language"), 16),
-                "label": _text(row.get("label"), 120),
-                "body": _text(row.get("body"), 500),
+                "name": name,
+                "language": language,
+                "label": _text(row.get("label") or fallback_label, 120),
+                "body": _text(row.get("body"), 4000),
                 "parameter_count": count if count >= 0 else 0,
             }
         )

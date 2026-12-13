@@ -1403,9 +1403,29 @@ class HDTicket(Document, CustomerEditController):
                 "width": "25rem",
             },
             {
+                "label": "Customer",
+                "type": "Link",
+                "key": "customer",
+                "options": "HD Customer",
+                "width": "8rem",
+            },
+            {
+                "label": "Contact",
+                "type": "Link",
+                "key": "contact",
+                "options": "Contact",
+                "width": "10rem",
+            },
+            {
                 "label": "Status",
                 "type": "Select",
                 "key": "status",
+                "width": "8rem",
+            },
+            {
+                "label": "Assigned To",
+                "type": "MultipleAvatar",
+                "key": "_assign",
                 "width": "8rem",
             },
             {
@@ -1418,19 +1438,6 @@ class HDTicket(Document, CustomerEditController):
                 "label": "Resolution",
                 "type": "Datetime",
                 "key": "resolution_by",
-                "width": "8rem",
-            },
-            {
-                "label": "Assigned To",
-                "type": "MultipleAvatar",
-                "key": "_assign",
-                "width": "8rem",
-            },
-            {
-                "label": "Customer",
-                "type": "Link",
-                "key": "customer",
-                "options": "HD Customer",
                 "width": "8rem",
             },
             {
@@ -1453,13 +1460,6 @@ class HDTicket(Document, CustomerEditController):
                 "options": "HD Team",
                 "key": "agent_group",
                 "width": "10rem",
-            },
-            {
-                "label": "Contact",
-                "type": "Link",
-                "key": "contact",
-                "options": "Contact",
-                "width": "8rem",
             },
             {
                 "label": "Rating",

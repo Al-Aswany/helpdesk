@@ -86,6 +86,7 @@ import { useTicketStatusStore } from "@/stores/ticketStatus";
 import { __ } from "@/translation";
 import { View } from "@/types";
 import { resolutionBadge, responseBadge } from "@helpdesk/shared/ticketCells";
+import { formatTicketContactLabel } from "@/utils/ticketListColumns";
 import { Badge, usePageMeta } from "frappe-ui";
 import { computed, h, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -194,6 +195,15 @@ const options = computed(() => ({
             ),
           ]
         );
+      },
+    },
+    contact: {
+      custom: ({ row, item }) => {
+        const label = formatTicketContactLabel(row._contact_label, item);
+        return h("span", {
+          class: "truncate flex-1",
+          textContent: label,
+        });
       },
     },
     status: {

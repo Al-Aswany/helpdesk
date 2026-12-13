@@ -1,3 +1,5 @@
+import re
+
 import frappe
 from frappe import _
 from frappe.desk.form.assign_to import set_status
@@ -5,7 +7,11 @@ from frappe.model import no_value_fields
 from frappe.model.document import get_controller
 from frappe.query_builder.functions import Date
 
-from helpdesk.api.channel import channel_presentation, ticket_channel_field
+from helpdesk.api.channel import (
+    channel_presentation,
+    is_synthetic_contact_email,
+    ticket_channel_field,
+)
 from helpdesk.api.dashboard import COUNT_NAME
 from helpdesk.utils import (
     agent_only,
@@ -121,11 +127,15 @@ def get_list_data(
 
     rows.append("name") if "name" not in rows else rows
     channel_fieldname = None
+    added_raised_by = False
     if doctype == "HD Ticket":
         rows.append("_seen") if "_seen" not in rows else rows
         # the SLA columns can't tell fulfilled from due without these, and no saved view lists them
         for field in SLA_ROW_FIELDS:
             rows.append(field) if field not in rows else rows
+        if not show_customer_portal_fields and "contact" in rows and "raised_by" not in rows:
+            rows.append("raised_by")
+            added_raised_by = True
         channel_fieldname = ticket_channel_field()
         if (
             channel_fieldname
@@ -143,12 +153,17 @@ def get_list_data(
         )
         or []
     )
+    if added_raised_by:
+        rows.remove("raised_by")
 
     if doctype == "TP Call Log":
         data = parse_call_logs(data)
-    elif doctype == "HD Ticket" and channel_fieldname:
-        for row in data:
-            row["_ticket_channel"] = channel_presentation(row.get(channel_fieldname))
+    elif doctype == "HD Ticket":
+        if channel_fieldname:
+            for row in data:
+                row["_ticket_channel"] = channel_presentation(row.get(channel_fieldname))
+        if not show_customer_portal_fields:
+            _enrich_ticket_contact_labels(data, strip_raised_by=added_raised_by)
     elif doctype == "Contact":
         from helpdesk.api.contact import mask_synthetic_contact_emails
 
@@ -806,3 +821,74 @@ def remove_assignments(doctype: str, name: str, assignees: list[str]):
             assign_to=assign_to,
             status="Cancelled",
         )
+
+
+_SYNTHETIC_CONTACT_RE = re.compile(
+    r"(?:wa|ig|fb|platform)\.inchaa\.invalid\b", re.IGNORECASE
+)
+
+
+def _is_synthetic_contact_text(value: str | None) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text:
+        return False
+    return is_synthetic_contact_email(text) or bool(_SYNTHETIC_CONTACT_RE.search(text))
+
+
+def _resolve_ticket_contact_label(row: dict, contact_map: dict[str, dict]) -> str:
+    """Return a clean human-readable label for a ticket's Contact cell, never
+    exposing synthetic channel identities (`*.inchaa.invalid`)."""
+    contact_name = (row.get("contact") or "").strip() if isinstance(row.get("contact"), str) else ""
+    contact_doc = contact_map.get(contact_name) if contact_name else None
+    candidates: list[str] = []
+    if contact_doc:
+        full_name = (contact_doc.get("full_name") or "").strip()
+        if full_name:
+            candidates.append(full_name)
+        joined = " ".join(
+            part.strip()
+            for part in (contact_doc.get("first_name"), contact_doc.get("last_name"))
+            if isinstance(part, str) and part.strip()
+        )
+        if joined:
+            candidates.append(joined)
+        for field in ("email_id", "mobile_no", "phone"):
+            val = (contact_doc.get(field) or "").strip()
+            if val:
+                candidates.append(val)
+    if contact_name:
+        candidates.append(contact_name)
+    elif isinstance(row.get("raised_by"), str) and row.get("raised_by").strip():
+        candidates.append(row.get("raised_by").strip())
+
+    for candidate in candidates:
+        if not _is_synthetic_contact_text(candidate):
+            return candidate
+    return ""
+
+
+def _enrich_ticket_contact_labels(data: list[dict], *, strip_raised_by: bool = False) -> None:
+    if not data:
+        return
+    contact_names = list(
+        {
+            row.get("contact").strip()
+            for row in data
+            if isinstance(row.get("contact"), str) and row.get("contact").strip()
+        }
+    )
+    contact_map: dict[str, dict] = {}
+    if contact_names:
+        contacts = frappe.get_all(
+            "Contact",
+            filters={"name": ["in", contact_names]},
+            fields=["name", "full_name", "first_name", "last_name", "email_id", "mobile_no", "phone"],
+            limit=len(contact_names),
+        )
+        contact_map = {c.name: c for c in contacts}
+    for row in data:
+        row["_contact_label"] = _resolve_ticket_contact_label(row, contact_map)
+        if strip_raised_by:
+            row.pop("raised_by", None)

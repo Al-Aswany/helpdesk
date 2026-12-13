@@ -1,4 +1,5 @@
 import { isSyntheticContactEmail } from "@/syntheticContactEmail";
+import { defaultNewContactState } from "@/utils/contactDefaults";
 import { capture } from "@/telemetry";
 import { __ } from "@/translation";
 import type {
@@ -361,27 +362,11 @@ export function useContactState(
   doc?: DocumentResource<Contact>
 ) {
   if (newDoc) {
-    const state = reactive<NewContactState>({
-      firstName: "",
-      lastName: "",
-      image: "",
-      email: "",
-      phone: "",
-      timezone: "",
-      customer: "",
-      invite: true,
-    });
+    const state = reactive<NewContactState>(defaultNewContactState());
 
     function resetState() {
-      state.firstName = "";
-      state.lastName = "";
-      state.image = "";
-      state.email = "";
-      state.phone = "";
-      state.timezone = "";
-      state.customer = "";
-      // back to the initial state: the dialog opens with the invite on
-      state.invite = true;
+      // Back to initial state: Invite as User starts unchecked on every open.
+      Object.assign(state, defaultNewContactState());
     }
 
     return { state, resetState };

@@ -751,3 +751,139 @@ export function sourceLabel(input: {
 export function replyStorageKey(user: string, channel: string, ticket: string) {
   return `helpdesk:channel-reply:${JSON.stringify([user, channel, ticket])}`;
 }
+
+const RTL_LANGUAGE_RE = /^(?:ar|he|fa|ur)(?:[_-]|$)/i;
+
+/** True when a template language code uses right-to-left script (e.g. `ar`, `ar_AE`). */
+export function isRtlTemplateLanguage(language: string | null | undefined): boolean {
+  if (typeof language !== "string") return false;
+  return RTL_LANGUAGE_RE.test(language.trim());
+}
+
+/**
+ * Render a WhatsApp template body preview with `{{1}}`, `{{2}}`, ... substituted
+ * by trimmed parameter values while keeping unfilled placeholders visible.
+ */
+export function renderChannelTemplatePreview(
+  body: string | null | undefined,
+  parameters: readonly (string | null | undefined)[] = []
+): string {
+  const source = typeof body === "string" ? body : "";
+  if (!source) return "";
+  const list = Array.isArray(parameters) ? parameters : [];
+  return source.replace(/\{\{(\d+)\}\}/g, (match, numStr) => {
+    const idx = Number(numStr) - 1;
+    if (idx >= 0 && idx < list.length && typeof list[idx] === "string") {
+      const clean = list[idx]!.trim().replace(/\s+/g, " ");
+      if (clean) return clean;
+    }
+    return match;
+  });
+}
+
+/**
+ * True when all required positional template parameters are present and non-blank.
+ * Unlike `[].slice(0, n).every(...)`, returns false when fewer than `count` values exist.
+ */
+export function areTemplateParametersComplete(
+  parameterCount: number,
+  parameters: readonly (string | null | undefined)[]
+): boolean {
+  const count = Number.isInteger(parameterCount) && parameterCount > 0 ? parameterCount : 0;
+  if (count === 0) return true;
+  if (!Array.isArray(parameters) || parameters.length < count) return false;
+  for (let i = 0; i < count; i += 1) {
+    const val = parameters[i];
+    if (typeof val !== "string" || !val.trim()) return false;
+  }
+  return true;
+}
+
+export interface TemplateSendFeedback {
+  status: "success" | "error" | "info";
+  title: string;
+  detail: string;
+  clearParameters: boolean;
+  shouldRefresh: boolean;
+}
+
+/**
+ * Map a `ReplyController.submitTemplate` outcome + notice snapshot to user-visible
+ * feedback for the closed-window WhatsApp template composer.
+ */
+export function templateSendFeedback(input: {
+  outcomeKind: string;
+  notice?: {
+    kind: string;
+    reason?: string | null;
+    message?: string | null;
+    messages?: string[];
+  } | null;
+  providerLabel?: string;
+}): TemplateSendFeedback {
+  const provider = input.providerLabel || "WhatsApp";
+  if (input.outcomeKind === "confirmed" || input.outcomeKind === "saved") {
+    return {
+      status: "success",
+      title: "Template sent",
+      detail: "The template message was queued for delivery.",
+      clearParameters: true,
+      shouldRefresh: true,
+    };
+  }
+  if (input.outcomeKind === "rejected") {
+    const detail =
+      input.notice?.kind === "rejected" && input.notice.messages?.length
+        ? input.notice.messages.join(" ")
+        : "The template could not be sent. Review the parameters and try again.";
+    return {
+      status: "error",
+      title: "Template could not be sent",
+      detail,
+      clearParameters: false,
+      shouldRefresh: false,
+    };
+  }
+  if (input.outcomeKind === "blocked") {
+    const reason =
+      input.notice?.kind === "blocked" ? input.notice.reason ?? null : null;
+    const copy = reasonCopy(reason, provider);
+    const known = reason && copy.title !== reasonCopy(null, provider).title;
+    const detail =
+      known || !input.notice?.message ? copy.detail : input.notice.message;
+    return {
+      status: "error",
+      title: copy.title,
+      detail,
+      clearParameters: false,
+      shouldRefresh: false,
+    };
+  }
+  if (input.outcomeKind === "conflict" || input.outcomeKind === "needs_resolution") {
+    return {
+      status: "error",
+      title: "A previous request is still pending",
+      detail:
+        "Check status or discard the unresolved request below before sending another template.",
+      clearParameters: false,
+      shouldRefresh: false,
+    };
+  }
+  if (input.outcomeKind === "unconfirmed") {
+    return {
+      status: "info",
+      title: "Could not confirm template delivery",
+      detail:
+        "It may already have been saved. Check status before retrying so it is not sent twice.",
+      clearParameters: false,
+      shouldRefresh: true,
+    };
+  }
+  return {
+    status: "error",
+    title: "Template could not be sent",
+    detail: "Select an approved template and fill in all required parameters.",
+    clearParameters: false,
+    shouldRefresh: false,
+  };
+}

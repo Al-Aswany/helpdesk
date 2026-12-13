@@ -75,20 +75,21 @@
         </div>
         <form
           v-if="templates.length"
-          class="flex flex-col gap-2 rounded-4 border border-outline-gray-2 p-3"
+          class="flex flex-col gap-2.5 rounded-4 border border-outline-gray-2 p-3"
           data-testid="channel-template"
           @submit.prevent="sendTemplate"
         >
-          <label class="text-p-sm text-ink-gray-7">
-            {{ __("Approved template") }}
+          <label class="flex flex-col gap-1 text-p-sm text-ink-gray-7">
+            <span>{{ __("Approved template") }}</span>
             <select
               v-model="templateKey"
-              class="mt-1 h-7 w-full rounded-4 border border-outline-gray-2 bg-surface-base px-2 text-base text-ink-gray-8 transition-colors hover:border-outline-gray-3 focus:border-outline-gray-4 focus:shadow-sm focus:outline-none"
+              :disabled="templateSending"
+              class="min-h-9 w-full rounded-4 border border-outline-gray-2 bg-surface-base px-2.5 py-1.5 text-base leading-normal text-ink-gray-8 transition-colors hover:border-outline-gray-3 focus:border-outline-gray-4 focus:shadow-sm focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               data-testid="channel-template-select"
             >
               <option
                 v-for="item in templates"
-                :key="item.name + item.language"
+                :key="item.name + '|' + item.language"
                 :value="item.name + '|' + item.language"
               >
                 {{ item.label }}
@@ -98,23 +99,71 @@
           <label
             v-for="index in templateParameterCount"
             :key="index"
-            class="text-p-sm text-ink-gray-7"
+            class="flex flex-col gap-1 text-p-sm text-ink-gray-7"
           >
-            {{ __("Parameter {0}", [String(index)]) }}
+            <span>{{ __("Parameter {0}", [String(index)]) }}</span>
             <input
               v-model="templateParameters[index - 1]"
               dir="auto"
-              class="mt-1 h-7 w-full rounded-4 border border-outline-gray-2 bg-surface-base px-2 text-base text-ink-gray-8 placeholder-ink-gray-4 transition-colors hover:border-outline-gray-3 focus:border-outline-gray-4 focus:shadow-sm focus:outline-none"
+              :disabled="templateSending"
+              :placeholder="__('Value for {{{0}}}', [String(index)])"
+              class="min-h-9 w-full rounded-4 border border-outline-gray-2 bg-surface-base px-2.5 py-1.5 text-base leading-normal text-ink-gray-8 placeholder-ink-gray-4 transition-colors hover:border-outline-gray-3 focus:border-outline-gray-4 focus:shadow-sm focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               :data-testid="'channel-template-param-' + index"
             />
           </label>
+          <div
+            v-if="selectedTemplate && selectedTemplate.body"
+            class="rounded-4 border border-outline-gray-2 bg-surface-gray-1 p-2.5"
+            data-testid="channel-template-preview"
+          >
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <span class="text-xs font-medium text-ink-gray-6">
+                {{ __("Message preview") }}
+              </span>
+              <span
+                v-if="selectedTemplate.language"
+                class="rounded bg-surface-gray-2 px-1.5 py-0.5 text-[11px] font-medium text-ink-gray-6"
+              >
+                {{ selectedTemplate.language }}
+              </span>
+            </div>
+            <p
+              :dir="templatePreviewDir"
+              :class="[
+                'whitespace-pre-wrap break-words text-p-sm text-ink-gray-8',
+                templatePreviewIsRtl ? 'text-right' : '',
+              ]"
+              data-testid="channel-template-preview-body"
+            >
+              {{ templatePreviewText }}
+            </p>
+          </div>
+          <p
+            v-if="templateSuccess"
+            class="rounded-4 bg-surface-green-2 px-2.5 py-2 text-p-sm text-ink-green-7"
+            role="status"
+            data-testid="channel-template-success"
+          >
+            {{ templateSuccess }}
+          </p>
+          <p
+            v-if="templateError"
+            class="rounded-4 bg-surface-red-1 px-2.5 py-2 text-p-sm text-ink-red-6"
+            role="alert"
+            data-testid="channel-template-error"
+          >
+            {{ templateError }}
+          </p>
           <div class="flex justify-end">
             <Button
+              type="submit"
               variant="solid"
-              :label="__('Send template')"
-              :disabled="!templateReady"
+              :label="templateSending ? __('Sending...') : __('Send template')"
+              :loading="templateSending"
+              :disabled="
+                !templateReady || templateSending || state.phase === 'sending'
+              "
               data-testid="channel-template-send"
-              @click="sendTemplate"
             />
           </div>
         </form>
@@ -381,16 +430,20 @@
 
 <script setup lang="ts">
 import {
+  areTemplateParametersComplete,
   AttachmentComposer,
   attachmentChoiceError,
   formatWindowLeft,
+  isRtlTemplateLanguage,
   reasonCopy,
+  renderChannelTemplatePreview,
+  templateSendFeedback,
   useTicketChannel,
   type StagedAttachment,
 } from "@/composables/ticketChannel";
 import { __ } from "@/translation";
 import { useNow } from "@vueuse/core";
-import { Button, LoadingIndicator } from "frappe-ui";
+import { Button, LoadingIndicator, toast } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import ChannelRecipient from "./ChannelRecipient.vue";
@@ -484,6 +537,9 @@ const templates = computed(() =>
 );
 const templateKey = ref("");
 const templateParameters = ref<string[]>([]);
+const templateSending = ref(false);
+const templateError = ref("");
+const templateSuccess = ref("");
 const fileRef = ref<HTMLInputElement | null>(null);
 const uploadError = ref("");
 const busy = ref(false);
@@ -534,22 +590,125 @@ const selectedTemplate = computed(() =>
 const templateParameterCount = computed(
   () => selectedTemplate.value?.parameter_count || 0
 );
+const templatePreviewIsRtl = computed(() =>
+  isRtlTemplateLanguage(selectedTemplate.value?.language)
+);
+const templatePreviewDir = computed(() =>
+  templatePreviewIsRtl.value ? "rtl" : "auto"
+);
+const templatePreviewText = computed(() =>
+  renderChannelTemplatePreview(
+    selectedTemplate.value?.body,
+    templateParameters.value
+  )
+);
 const templateReady = computed(() => {
-  const count = templateParameterCount.value;
   if (!selectedTemplate.value) return false;
-  return templateParameters.value
-    .slice(0, count)
-    .every((value) => value && value.trim());
+  return areTemplateParametersComplete(
+    templateParameterCount.value,
+    templateParameters.value
+  );
 });
 
+watch(
+  templates,
+  (list) => {
+    if (!list.length) {
+      templateKey.value = "";
+      return;
+    }
+    const stillValid = list.some(
+      (item) => `${item.name}|${item.language}` === templateKey.value
+    );
+    if (!stillValid) {
+      templateKey.value = `${list[0].name}|${list[0].language}`;
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  () =>
+    selectedTemplate.value
+      ? `${selectedTemplate.value.name}|${selectedTemplate.value.language}|${selectedTemplate.value.parameter_count || 0}`
+      : "",
+  () => {
+    const count = selectedTemplate.value?.parameter_count || 0;
+    templateParameters.value = Array.from({ length: count }, () => "");
+    templateError.value = "";
+    templateSuccess.value = "";
+  },
+  { immediate: true }
+);
+
 async function sendTemplate() {
+  if (templateSending.value) return;
   const chosen = selectedTemplate.value;
-  if (!chosen || !templateReady.value) return;
-  await channel.submitTemplate(
-    chosen.name,
-    chosen.language,
-    templateParameters.value.slice(0, chosen.parameter_count)
-  );
+  if (!chosen) {
+    templateError.value = __("Select an approved template.");
+    return;
+  }
+  if (
+    !areTemplateParametersComplete(
+      chosen.parameter_count || 0,
+      templateParameters.value
+    )
+  ) {
+    templateError.value = __(
+      "Fill in all required template parameters before sending."
+    );
+    return;
+  }
+  templateSending.value = true;
+  templateError.value = "";
+  templateSuccess.value = "";
+  try {
+    const params = templateParameters.value
+      .slice(0, chosen.parameter_count || 0)
+      .map((value) => value.trim());
+    const outcome = await channel.submitTemplate(
+      chosen.name,
+      chosen.language,
+      params
+    );
+    const feedback = templateSendFeedback({
+      outcomeKind: outcome.kind,
+      notice: state.value.notice,
+      providerLabel: providerLabel.value,
+    });
+    if (feedback.status === "success") {
+      if (feedback.clearParameters) {
+        templateParameters.value = Array.from(
+          { length: chosen.parameter_count || 0 },
+          () => ""
+        );
+      }
+      templateSuccess.value = __(feedback.detail);
+      toast.success(__(feedback.title));
+      if (feedback.shouldRefresh) {
+        await channel.refresh().catch(() => null);
+      }
+    } else if (feedback.status === "info") {
+      templateError.value = __(feedback.detail);
+      toast.warning(__(feedback.title));
+      if (feedback.shouldRefresh) {
+        await channel.refresh().catch(() => null);
+      }
+    } else {
+      templateError.value = __(feedback.detail);
+      toast.error(__(feedback.title));
+    }
+  } catch (err) {
+    const rawMsg =
+      (err as { messages?: string[]; message?: string } | null)?.messages?.[0] ||
+      (err as { message?: string } | null)?.message ||
+      __("The template could not be sent. Please try again.");
+    const cleanMsg = String(rawMsg).replace(/<[^>]*>/g, "").trim();
+    templateError.value = cleanMsg;
+    toast.error(__("Template could not be sent"));
+  } finally {
+    templateSending.value = false;
+  }
 }
 
 function openFilePicker() {
@@ -682,6 +841,8 @@ watch(
   () => {
     clearLocalAttachment();
     uploadError.value = "";
+    templateError.value = "";
+    templateSuccess.value = "";
     awaitingResult.value = false;
   }
 );
