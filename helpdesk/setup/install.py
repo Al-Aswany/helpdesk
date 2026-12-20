@@ -401,27 +401,36 @@ def add_default_status():
             "order": 1,
         },
         {
-            "label_agent": "Replied",
+            "label_agent": "Awaiting Agent Reply",
+            "color": "Orange",
+            "enabled": 1,
+            "category": "Open",
+            "different_view": 1,
+            "label_customer": "Awaiting Support Reply",
+            "order": 2,
+        },
+        {
+            "label_agent": "Awaiting Customer Reply",
             "color": "Blue",
             "enabled": 1,
             "category": "Paused",
             "different_view": 1,
-            "label_customer": "Awaiting Response",
-            "order": 2,
+            "label_customer": "Awaiting Your Reply",
+            "order": 3,
         },
         {
             "label_agent": "Resolved",
             "color": "Green",
             "enabled": 1,
             "category": "Resolved",
-            "order": 3,
+            "order": 4,
         },
         {
             "label_agent": "Closed",
             "color": "Gray",
             "enabled": 1,
             "category": "Resolved",
-            "order": 4,
+            "order": 5,
         },
     ]
     for status in statuses:
@@ -429,7 +438,13 @@ def add_default_status():
             frappe.get_doc({"doctype": "HD Ticket Status", **status}).insert()
 
     frappe.db.set_single_value("HD Settings", "default_ticket_status", "Open")
-    frappe.db.set_single_value("HD Settings", "ticket_reopen_status", "Open")
+    frappe.db.set_single_value("HD Settings", "auto_update_status", 1)
+    frappe.db.set_single_value(
+        "HD Settings", "update_status_to", "Awaiting Customer Reply"
+    )
+    frappe.db.set_single_value(
+        "HD Settings", "ticket_reopen_status", "Awaiting Agent Reply"
+    )
 
 
 def add_default_agent_status():

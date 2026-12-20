@@ -1,5 +1,5 @@
 <template>
-  <div class="comm-area">
+  <div class="comm-area shrink-0">
     <div
       class="flex justify-between gap-3 border-t px-6 md:px-5 py-4 md:py-2.5"
     >
@@ -45,7 +45,7 @@
         @keydown.meta.enter.capture.stop="submitReply"
         @keydown.esc.capture.stop="showEmailBox = false"
       >
-        <div class="overflow-hidden">
+        <div class="min-h-0 overflow-hidden">
           <!-- Tickets answered outside email get their own composer. The email
                editor is never shown for them, not even while the channel loads. -->
           <ChannelReplyEditor

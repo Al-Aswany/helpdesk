@@ -41,6 +41,11 @@ class TestTicketAnalytics(FrappeTestCase):
             return make_ticket(subject="Analytics ticket", priority="High", **args)
 
     def test_gap_walk_metrics_and_summary(self):
+        prev_auto = frappe.db.get_single_value("HD Settings", "auto_update_status")
+        frappe.db.set_single_value("HD Settings", "auto_update_status", 0)
+        self.addCleanup(
+            frappe.db.set_single_value, "HD Settings", "auto_update_status", prev_auto
+        )
         # ticket insert auto-creates the first Received message from the description
         ticket = self.make_high_ticket()
         with self.freeze_time(add_to_date(self.monday, hours=1)):
@@ -170,7 +175,7 @@ class TestTicketAnalytics(FrappeTestCase):
         ticket = self.make_high_ticket()
         ticket.reload()
         with self.freeze_time(add_to_date(self.monday, minutes=30)):
-            ticket.status = "Replied"
+            ticket.status = "Awaiting Customer Reply"
             ticket.save()
         with self.freeze_time(add_to_date(self.monday, minutes=45)):
             add_message(ticket.name, "Sent", AGENT)
@@ -208,7 +213,7 @@ class TestTicketAnalytics(FrappeTestCase):
         ticket = self.make_high_ticket()
         ticket.reload()
         with self.freeze_time(add_to_date(self.monday, hours=2)):
-            ticket.status = "Replied"
+            ticket.status = "Awaiting Customer Reply"
             ticket.save()
         result = get_ticket_analytics(ticket.name)
 
@@ -251,7 +256,7 @@ class TestTicketAnalytics(FrappeTestCase):
         ticket.reload()
         pause_at = add_to_date(self.monday, minutes=30)
         with self.freeze_time(pause_at):
-            ticket.status = "Replied"
+            ticket.status = "Awaiting Customer Reply"
             ticket.save(ignore_version=False)
 
         with self.freeze_time(add_to_date(self.monday, hours=1)):
@@ -286,7 +291,7 @@ class TestTicketAnalytics(FrappeTestCase):
         ticket = self.make_high_ticket()
         ticket.reload()
         with self.freeze_time(add_to_date(self.monday, minutes=30)):
-            ticket.status = "Replied"
+            ticket.status = "Awaiting Customer Reply"
             ticket.save(ignore_version=False)
         ticket.reload()
         with self.freeze_time(add_to_date(self.monday, hours=1)):

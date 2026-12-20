@@ -88,10 +88,11 @@ class TestTicketFieldVisibility(FrappeTestCase):
 
     def test_a_portal_reply_reopens_a_ticket_the_agent_answered(self):
         """The edit guard must not treat the reopen as a customer edit."""
-        for status in ("Replied", "Resolved"):
+        for status in ("Awaiting Customer Reply", "Resolved"):
             with self.subTest(status=status):
                 self.assertEqual(
-                    reply_from_the_portal(self, CUSTOMER_EMAIL, status), "Open"
+                    reply_from_the_portal(self, CUSTOMER_EMAIL, status),
+                    "Awaiting Agent Reply",
                 )
 
     def test_a_portal_reply_cannot_reopen_a_closed_ticket(self):

@@ -1,6 +1,6 @@
 <template>
   <section
-    class="channel-reply"
+    class="channel-reply flex max-h-[60vh] flex-col overflow-hidden"
     :aria-label="__('Reply')"
     :data-channel-mode="resolved.mode"
   >
@@ -18,7 +18,7 @@
     <!-- Replies are off for this conversation. Nothing can be typed or sent. -->
     <div
       v-else-if="resolved.mode === 'unavailable'"
-      class="mx-6 md:mx-5 border-t py-4"
+      class="min-h-0 flex-1 overflow-y-auto border-t px-6 py-4 md:px-5"
       data-testid="channel-unavailable"
     >
       <ChannelRecipient
@@ -54,8 +54,30 @@
 
     <!-- WhatsApp-style reply: read-only recipient, one text box, no email fields. -->
     <template v-else-if="resolved.mode === 'channel'">
-      <div class="mx-6 md:mx-5 flex flex-col gap-2 border-t pt-3">
-        <ChannelRecipient :descriptor="resolved.descriptor" />
+      <div
+        class="min-h-0 flex-1 overflow-y-auto border-t px-6 pb-3 pt-3 md:px-5 flex flex-col gap-2"
+        data-testid="channel-reply-body"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <ChannelRecipient
+            :descriptor="resolved.descriptor"
+            class="min-w-0 flex-1"
+          />
+          <Button
+            v-if="replyView.showTemplateToggle"
+            type="button"
+            size="sm"
+            :variant="replyView.showTemplateForm ? 'ghost' : 'subtle'"
+            :label="
+              replyView.showTemplateForm
+                ? __('Back to free-form reply')
+                : __('Use approved template')
+            "
+            :disabled="templateSending || busy"
+            data-testid="channel-template-toggle"
+            @click="useTemplate = !useTemplate"
+          />
+        </div>
 
         <!-- Why sending is off, and what to do next -->
         <div
@@ -74,7 +96,7 @@
           </div>
         </div>
         <form
-          v-if="templates.length"
+          v-if="replyView.showTemplateForm"
           class="flex flex-col gap-2.5 rounded-4 border border-outline-gray-2 p-3"
           data-testid="channel-template"
           @submit.prevent="sendTemplate"
@@ -130,7 +152,7 @@
             <p
               :dir="templatePreviewDir"
               :class="[
-                'whitespace-pre-wrap break-words text-p-sm text-ink-gray-8',
+                'max-h-44 overflow-y-auto whitespace-pre-wrap break-words text-p-sm text-ink-gray-8',
                 templatePreviewIsRtl ? 'text-right' : '',
               ]"
               data-testid="channel-template-preview-body"
@@ -154,9 +176,273 @@
           >
             {{ templateError }}
           </p>
-          <div class="flex justify-end">
+          <button type="submit" class="sr-only" tabindex="-1" aria-hidden="true" />
+        </form>
+        <p
+          v-else-if="templateSuccess"
+          class="rounded-4 bg-surface-green-2 px-2.5 py-2 text-p-sm text-ink-green-7"
+          role="status"
+          data-testid="channel-template-success"
+        >
+          {{ templateSuccess }}
+        </p>
+
+        <template v-if="replyView.showFreeForm">
+          <div
+            v-if="resolved.canSend && resolved.descriptor.capabilities.media"
+            class="flex flex-col gap-2"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                theme="gray"
+                variant="ghost"
+                size="sm"
+                icon-left="lucide-paperclip"
+                :label="__('Attach file')"
+                :disabled="busy || Boolean(state.pending)"
+                data-testid="channel-attach"
+                @click="openFilePicker"
+              />
+              <input
+                ref="fileRef"
+                type="file"
+                tabindex="-1"
+                aria-hidden="true"
+                :accept="fileAccept"
+                class="sr-only"
+                data-testid="channel-file"
+                @change="onFile"
+              />
+              <span v-if="mediaLimitLabel" class="text-p-xs text-ink-gray-5">
+                {{ mediaLimitLabel }}
+              </span>
+            </div>
+            <div
+              v-if="staged"
+              class="flex items-center gap-3 rounded-4 border border-outline-gray-2 p-2"
+              data-testid="channel-attachment-preview"
+            >
+              <img
+                v-if="previewUrl"
+                :src="previewUrl"
+                alt=""
+                class="h-14 w-14 shrink-0 rounded object-cover"
+              />
+              <div class="min-w-0 flex-1">
+                <p dir="auto" class="truncate text-p-sm text-ink-gray-8">
+                  {{ staged.name }}
+                </p>
+                <p class="text-p-xs text-ink-gray-5">
+                  {{ formatSize(staged.size) }}
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                :label="__('Replace')"
+                :disabled="busy || Boolean(state.pending)"
+                data-testid="channel-attachment-replace"
+                @click="openFilePicker"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                theme="red"
+                :label="__('Remove')"
+                :disabled="busy || Boolean(state.pending)"
+                data-testid="channel-attachment-remove"
+                @click="removeAttachment"
+              />
+            </div>
+          </div>
+          <p
+            v-if="uploading"
+            class="text-p-sm text-ink-gray-6"
+            role="status"
+            data-testid="channel-upload-progress"
+          >
+            {{ __("Uploading attachment...") }}
+          </p>
+          <p
+            v-if="uploadError"
+            class="text-p-sm text-ink-red-6"
+            role="alert"
+            data-testid="channel-file-error"
+          >
+            {{ uploadError }}
+          </p>
+          <p
+            v-if="windowHint"
+            class="text-p-xs text-ink-gray-5"
+            data-testid="channel-window"
+          >
+            {{ windowHint }}
+          </p>
+
+          <!-- Result of the last attempt (live region: announced, never stolen focus) -->
+          <div aria-live="polite" class="flex flex-col gap-2">
+            <div
+              v-if="blockedCopy"
+              class="rounded-4 bg-surface-amber-2 p-3 text-p-sm text-ink-amber-8"
+              data-testid="channel-notice-blocked"
+            >
+              <p class="font-medium">{{ __(blockedCopy.title) }}</p>
+              <p class="mt-0.5">{{ __(blockedCopy.detail) }}</p>
+              <p class="mt-0.5">{{ __("Your text is kept below.") }}</p>
+            </div>
+            <div
+              v-else-if="state.notice?.kind === 'conflict'"
+              class="rounded-4 bg-surface-amber-2 p-3 text-p-sm text-ink-amber-8"
+              data-testid="channel-notice-conflict"
+            >
+              <p class="font-medium">{{ __("This reply was not sent") }}</p>
+              <p class="mt-0.5">
+                {{
+                  __(
+                    "This request key already belongs to different details. The unresolved request is kept. Check its status, then discard it only after you confirm it was not sent."
+                  )
+                }}
+              </p>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" :label="__('Check status')" @click="check" />
+                <Button
+                  v-if="resolutionNeeded"
+                  size="sm"
+                  :label="__('Restore text')"
+                  @click="restore"
+                />
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  theme="red"
+                  :label="__('Discard request')"
+                  @click="discardRequest"
+                />
+              </div>
+            </div>
+            <div
+              v-else-if="state.notice?.kind === 'rejected'"
+              class="rounded-4 bg-surface-red-1 p-3 text-p-sm text-ink-red-6"
+              role="alert"
+              data-testid="channel-notice-rejected"
+            >
+              <p class="font-medium">{{ __("This reply was not sent") }}</p>
+              <ul class="mt-0.5 list-inside list-disc">
+                <li
+                  v-for="(line, i) in state.notice.messages"
+                  :key="i"
+                  dir="auto"
+                >
+                  {{ line }}
+                </li>
+              </ul>
+              <p class="mt-0.5">{{ __("Your text is kept below.") }}</p>
+            </div>
+            <div
+              v-else-if="state.phase === 'confirming'"
+              class="flex items-center gap-2 rounded-4 bg-surface-gray-2 p-3 text-p-sm text-ink-gray-7"
+              role="status"
+              data-testid="channel-notice-saving"
+            >
+              <LoadingIndicator class="size-4 shrink-0" />
+              <span>{{ __("Reply saved. Waiting for its status...") }}</span>
+            </div>
+            <div
+              v-else-if="state.phase === 'unconfirmed' || resolutionNeeded"
+              class="rounded-4 bg-surface-amber-2 p-3 text-p-sm text-ink-amber-8"
+              role="alert"
+              data-testid="channel-notice-unconfirmed"
+            >
+              <p class="font-medium">
+                {{ __("We could not confirm that this reply was received") }}
+              </p>
+              <p class="mt-0.5">
+                {{
+                  resolutionNeeded
+                    ? __(
+                        "You changed the text of a reply that is still unconfirmed. Restore it to try again, or discard it to write a new one."
+                      )
+                    : __(
+                        "It may already have been saved. Trying again is safe: it will not be sent twice."
+                      )
+                }}
+              </p>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <Button
+                  v-if="!resolutionNeeded"
+                  size="sm"
+                  :label="__('Try again')"
+                  :disabled="!canSubmit"
+                  :loading="state.phase === 'sending'"
+                  @click="submit"
+                />
+                <Button
+                  v-else
+                  size="sm"
+                  :label="__('Restore text')"
+                  @click="restore"
+                />
+                <Button size="sm" :label="__('Check status')" @click="check" />
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  theme="red"
+                  :label="__('Discard request')"
+                  @click="discardRequest"
+                />
+              </div>
+            </div>
+          </div>
+
+          <textarea
+            ref="textareaRef"
+            v-model="draft"
+            dir="auto"
+            rows="4"
+            class="block max-h-[30vh] min-h-20 w-full resize-y rounded-4 border border-outline-gray-2 bg-surface-base px-2.5 py-1.5 text-p-sm text-ink-gray-8 placeholder-ink-gray-4 transition-colors hover:border-outline-gray-3 focus:border-outline-gray-4 focus:shadow-sm focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-60"
+            :placeholder="placeholder ? __(placeholder) : ''"
+            :aria-label="__('Message to the customer')"
+            :disabled="!resolved.canSend || busy"
+            :aria-invalid="tooLong"
+            data-testid="channel-textarea"
+            @keydown.ctrl.enter.prevent="submit"
+            @keydown.meta.enter.prevent="submit"
+          />
+          <p
+            v-if="showCounter"
+            class="text-end text-p-xs"
+            :class="tooLong ? 'text-ink-red-6' : 'text-ink-gray-5'"
+            data-testid="channel-counter"
+          >
+            {{ length }} / {{ maxLength }}
+          </p>
+        </template>
+      </div>
+
+      <div
+        class="shrink-0 border-t border-outline-gray-1 bg-surface-base px-6 py-2.5 md:px-5 flex items-center justify-between gap-2"
+        data-testid="channel-reply-actions"
+      >
+        <p class="hidden text-p-xs text-ink-gray-5 sm:block">
+          {{ __("Visible to the customer") }}
+        </p>
+        <div class="ms-auto flex items-center gap-x-2">
+          <Button :label="__('Discard')" @click="discard" />
+          <template v-if="replyView.showTemplateForm">
             <Button
-              type="submit"
+              v-if="resolved.canSend"
+              type="button"
+              variant="subtle"
+              :label="__('Cancel template')"
+              :disabled="templateSending"
+              data-testid="channel-template-cancel"
+              @click="useTemplate = false"
+            />
+            <Button
+              type="button"
               variant="solid"
               :label="templateSending ? __('Sending...') : __('Send template')"
               :loading="templateSending"
@@ -164,264 +450,27 @@
                 !templateReady || templateSending || state.phase === 'sending'
               "
               data-testid="channel-template-send"
+              @click="sendTemplate"
             />
-          </div>
-        </form>
-        <div
-          v-if="resolved.canSend && resolved.descriptor.capabilities.media"
-          class="flex flex-col gap-2"
-        >
-          <div class="flex flex-wrap items-center gap-2">
+          </template>
+          <template v-else-if="replyView.showFreeForm">
             <Button
-              type="button"
-              theme="gray"
-              variant="ghost"
-              size="sm"
-              icon-left="lucide-paperclip"
-              :label="__('Attach file')"
-              :disabled="busy || Boolean(state.pending)"
-              data-testid="channel-attach"
-              @click="openFilePicker"
-            />
-            <input
-              ref="fileRef"
-              type="file"
-              tabindex="-1"
-              aria-hidden="true"
-              :accept="fileAccept"
-              class="sr-only"
-              data-testid="channel-file"
-              @change="onFile"
-            />
-            <span v-if="mediaLimitLabel" class="text-p-xs text-ink-gray-5">
-              {{ mediaLimitLabel }}
-            </span>
-          </div>
-          <div
-            v-if="staged"
-            class="flex items-center gap-3 rounded-4 border border-outline-gray-2 p-2"
-            data-testid="channel-attachment-preview"
-          >
-            <img
-              v-if="previewUrl"
-              :src="previewUrl"
-              alt=""
-              class="h-14 w-14 shrink-0 rounded object-cover"
-            />
-            <div class="min-w-0 flex-1">
-              <p dir="auto" class="truncate text-p-sm text-ink-gray-8">
-                {{ staged.name }}
-              </p>
-              <p class="text-p-xs text-ink-gray-5">
-                {{ formatSize(staged.size) }}
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              :label="__('Replace')"
-              :disabled="busy || Boolean(state.pending)"
-              data-testid="channel-attachment-replace"
-              @click="openFilePicker"
+              variant="subtle"
+              :label="__('Reply and wait for customer')"
+              :disabled="!canSubmit"
+              :loading="busy || state.phase === 'sending'"
+              data-testid="channel-reply-and-wait"
+              @click="submit(true)"
             />
             <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              theme="red"
-              :label="__('Remove')"
-              :disabled="busy || Boolean(state.pending)"
-              data-testid="channel-attachment-remove"
-              @click="removeAttachment"
+              variant="solid"
+              :label="label"
+              :disabled="!canSubmit"
+              :loading="busy || state.phase === 'sending'"
+              data-testid="channel-send"
+              @click="submit(false)"
             />
-          </div>
-        </div>
-        <p
-          v-if="uploading"
-          class="text-p-sm text-ink-gray-6"
-          role="status"
-          data-testid="channel-upload-progress"
-        >
-          {{ __("Uploading attachment...") }}
-        </p>
-        <p
-          v-if="uploadError"
-          class="text-p-sm text-ink-red-6"
-          role="alert"
-          data-testid="channel-file-error"
-        >
-          {{ uploadError }}
-        </p>
-        <p
-          v-if="windowHint"
-          class="text-p-xs text-ink-gray-5"
-          data-testid="channel-window"
-        >
-          {{ windowHint }}
-        </p>
-
-        <!-- Result of the last attempt (live region: announced, never stolen focus) -->
-        <div aria-live="polite" class="flex flex-col gap-2">
-          <div
-            v-if="blockedCopy"
-            class="rounded-4 bg-surface-amber-2 p-3 text-p-sm text-ink-amber-8"
-            data-testid="channel-notice-blocked"
-          >
-            <p class="font-medium">{{ __(blockedCopy.title) }}</p>
-            <p class="mt-0.5">{{ __(blockedCopy.detail) }}</p>
-            <p class="mt-0.5">{{ __("Your text is kept below.") }}</p>
-          </div>
-          <div
-            v-else-if="state.notice?.kind === 'conflict'"
-            class="rounded-4 bg-surface-amber-2 p-3 text-p-sm text-ink-amber-8"
-            data-testid="channel-notice-conflict"
-          >
-            <p class="font-medium">{{ __("This reply was not sent") }}</p>
-            <p class="mt-0.5">
-              {{
-                __(
-                  "This request key already belongs to different details. The unresolved request is kept. Check its status, then discard it only after you confirm it was not sent."
-                )
-              }}
-            </p>
-            <div class="mt-2 flex flex-wrap gap-2">
-              <Button size="sm" :label="__('Check status')" @click="check" />
-              <Button
-                v-if="resolutionNeeded"
-                size="sm"
-                :label="__('Restore text')"
-                @click="restore"
-              />
-              <Button
-                size="sm"
-                variant="subtle"
-                theme="red"
-                :label="__('Discard request')"
-                @click="discardRequest"
-              />
-            </div>
-          </div>
-          <div
-            v-else-if="state.notice?.kind === 'rejected'"
-            class="rounded-4 bg-surface-red-1 p-3 text-p-sm text-ink-red-6"
-            role="alert"
-            data-testid="channel-notice-rejected"
-          >
-            <p class="font-medium">{{ __("This reply was not sent") }}</p>
-            <ul class="mt-0.5 list-inside list-disc">
-              <li
-                v-for="(line, i) in state.notice.messages"
-                :key="i"
-                dir="auto"
-              >
-                {{ line }}
-              </li>
-            </ul>
-            <p class="mt-0.5">{{ __("Your text is kept below.") }}</p>
-          </div>
-          <div
-            v-else-if="state.phase === 'confirming'"
-            class="flex items-center gap-2 rounded-4 bg-surface-gray-2 p-3 text-p-sm text-ink-gray-7"
-            role="status"
-            data-testid="channel-notice-saving"
-          >
-            <LoadingIndicator class="size-4 shrink-0" />
-            <span>{{ __("Reply saved. Waiting for its status...") }}</span>
-          </div>
-          <div
-            v-else-if="state.phase === 'unconfirmed' || resolutionNeeded"
-            class="rounded-4 bg-surface-amber-2 p-3 text-p-sm text-ink-amber-8"
-            role="alert"
-            data-testid="channel-notice-unconfirmed"
-          >
-            <p class="font-medium">
-              {{ __("We could not confirm that this reply was received") }}
-            </p>
-            <p class="mt-0.5">
-              {{
-                resolutionNeeded
-                  ? __(
-                      "You changed the text of a reply that is still unconfirmed. Restore it to try again, or discard it to write a new one."
-                    )
-                  : __(
-                      "It may already have been saved. Trying again is safe: it will not be sent twice."
-                    )
-              }}
-            </p>
-            <div class="mt-2 flex flex-wrap gap-2">
-              <Button
-                v-if="!resolutionNeeded"
-                size="sm"
-                :label="__('Try again')"
-                :disabled="!canSubmit"
-                :loading="state.phase === 'sending'"
-                @click="submit"
-              />
-              <Button
-                v-else
-                size="sm"
-                :label="__('Restore text')"
-                @click="restore"
-              />
-              <Button size="sm" :label="__('Check status')" @click="check" />
-              <Button
-                size="sm"
-                variant="subtle"
-                theme="red"
-                :label="__('Discard request')"
-                @click="discardRequest"
-              />
-            </div>
-          </div>
-        </div>
-
-        <textarea
-          ref="textareaRef"
-          v-model="draft"
-          dir="auto"
-          rows="4"
-          class="block max-h-[30vh] min-h-20 w-full resize-y rounded-4 border border-outline-gray-2 bg-surface-base px-2.5 py-1.5 text-p-sm text-ink-gray-8 placeholder-ink-gray-4 transition-colors hover:border-outline-gray-3 focus:border-outline-gray-4 focus:shadow-sm focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-60"
-          :placeholder="placeholder ? __(placeholder) : ''"
-          :aria-label="__('Message to the customer')"
-          :disabled="!resolved.canSend || busy"
-          :aria-invalid="tooLong"
-          data-testid="channel-textarea"
-          @keydown.ctrl.enter.prevent="submit"
-          @keydown.meta.enter.prevent="submit"
-        />
-        <p
-          v-if="showCounter"
-          class="text-end text-p-xs"
-          :class="tooLong ? 'text-ink-red-6' : 'text-ink-gray-5'"
-          data-testid="channel-counter"
-        >
-          {{ length }} / {{ maxLength }}
-        </p>
-      </div>
-
-      <div class="mx-6 md:mx-5 flex items-center justify-between gap-2 py-3">
-        <p class="hidden text-p-xs text-ink-gray-5 sm:block">
-          {{ __("Visible to the customer") }}
-        </p>
-        <div class="ms-auto flex items-center gap-x-2">
-          <Button :label="__('Discard')" @click="discard" />
-          <Button
-            variant="subtle"
-            :label="__('Reply and wait for customer')"
-            :disabled="!canSubmit"
-            :loading="busy || state.phase === 'sending'"
-            data-testid="channel-reply-and-wait"
-            @click="submit(true)"
-          />
-          <Button
-            variant="solid"
-            :label="label"
-            :disabled="!canSubmit"
-            :loading="busy || state.phase === 'sending'"
-            data-testid="channel-send"
-            @click="submit(false)"
-          />
+          </template>
         </div>
       </div>
     </template>
@@ -437,6 +486,7 @@ import {
   isRtlTemplateLanguage,
   reasonCopy,
   renderChannelTemplatePreview,
+  resolveChannelReplyView,
   templateSendFeedback,
   useTicketChannel,
   type StagedAttachment,
@@ -534,6 +584,14 @@ const templates = computed(() =>
   resolved.value.mode === "channel"
     ? resolved.value.descriptor.templates || []
     : []
+);
+const useTemplate = ref(false);
+const replyView = computed(() =>
+  resolveChannelReplyView({
+    canSend: resolved.value.mode === "channel" && resolved.value.canSend,
+    templateCount: templates.value.length,
+    useTemplate: useTemplate.value,
+  })
 );
 const templateKey = ref("");
 const templateParameters = ref<string[]>([]);
@@ -684,6 +742,7 @@ async function sendTemplate() {
         );
       }
       templateSuccess.value = __(feedback.detail);
+      useTemplate.value = false;
       toast.success(__(feedback.title));
       if (feedback.shouldRefresh) {
         await channel.refresh().catch(() => null);
@@ -843,6 +902,7 @@ watch(
     uploadError.value = "";
     templateError.value = "";
     templateSuccess.value = "";
+    useTemplate.value = false;
     awaitingResult.value = false;
   }
 );
@@ -961,6 +1021,7 @@ async function discardRequest() {
 async function discard() {
   resolutionNeeded.value = false;
   awaitingResult.value = false;
+  useTemplate.value = false;
   clearLocalAttachment();
   await channel.discardDraft();
   emit("discard");

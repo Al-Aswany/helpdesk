@@ -58,17 +58,21 @@ const contactDetails = ref({
 });
 
 const onSubmit = () => {
+  const normalizedPhone = (contactDetails.value.phone || "")
+    .trim()
+    .replace(/[\s().-]+/g, "");
   if (
     !z
       .string()
       .regex(/^\+(?:[0-9]){6,14}[0-9]$/)
-      .safeParse(contactDetails.value.phone).success
+      .safeParse(normalizedPhone).success
   ) {
     error.value = __("Invalid phone number");
     return;
   } else {
     error.value = "";
   }
+  contactDetails.value.phone = normalizedPhone;
 
   createResource({
     url: "frappe.client.set_value",
@@ -76,7 +80,7 @@ const onSubmit = () => {
       doctype: "Contact",
       name: props.name,
       fieldname: "phone_nos",
-      value: [{ phone: contactDetails.value.phone, is_primary_phone: true }],
+      value: [{ phone: normalizedPhone, is_primary_phone: true }],
     },
     auto: true,
     onSuccess: () => {

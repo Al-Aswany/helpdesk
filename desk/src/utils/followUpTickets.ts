@@ -21,14 +21,15 @@ export interface FollowUpTicketLike {
 
 /**
  * True when the ticket is open / customer-replied and awaiting an agent response
- * (as opposed to `Replied` / `Paused`).
+ * (as opposed to `Awaiting Customer Reply` / `Paused`).
  */
 export function isTicketAwaitingAgentReply(
   row: Pick<FollowUpTicketLike, "status" | "status_category">
 ): boolean {
   const category = (row.status_category || "").trim();
   if (category) return category === "Open";
-  return (row.status || "").trim() === "Open";
+  const status = (row.status || "").trim();
+  return status === "Open" || status === "Awaiting Agent Reply";
 }
 
 /**
@@ -66,7 +67,7 @@ export function followUpTicketRoute(ticketId: string) {
 
 /**
  * Client-side mirror of the server's deterministic triage ordering:
- * 1. Open / awaiting agent reply before Replied / Paused.
+ * 1. Open / Awaiting Agent Reply before Awaiting Customer Reply / Paused.
  * 2. Among Open tickets, unfulfilled First Response SLA due earliest first.
  * 3. Most recently modified first, then ticket ID descending.
  */

@@ -799,6 +799,41 @@ export function areTemplateParametersComplete(
   return true;
 }
 
+export interface ChannelReplyViewState {
+  showTemplateForm: boolean;
+  showTemplateToggle: boolean;
+  showFreeForm: boolean;
+}
+
+/**
+ * Decide which composer surfaces are visible for a channel ticket:
+ * - When the 24-hour reply window is open (`canSend === true`): show the
+ *   free-form composer by default and hide the approved template form unless
+ *   the agent explicitly toggles it on (offered only when templates exist).
+ * - When the 24-hour reply window is closed (`canSend === false`): show the
+ *   approved template form automatically when templates exist.
+ */
+export function resolveChannelReplyView(input: {
+  canSend: boolean;
+  templateCount: number;
+  useTemplate: boolean;
+}): ChannelReplyViewState {
+  const hasTemplates = Number(input.templateCount) > 0;
+  if (!input.canSend) {
+    return {
+      showTemplateForm: hasTemplates,
+      showTemplateToggle: false,
+      showFreeForm: false,
+    };
+  }
+  const showTemplateForm = hasTemplates && Boolean(input.useTemplate);
+  return {
+    showTemplateForm,
+    showTemplateToggle: hasTemplates,
+    showFreeForm: !showTemplateForm,
+  };
+}
+
 export interface TemplateSendFeedback {
   status: "success" | "error" | "info";
   title: string;

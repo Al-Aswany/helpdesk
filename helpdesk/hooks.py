@@ -163,6 +163,10 @@ doc_events = {
     "ToDo": {
         "on_update": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.publish_assignment_update",
     },
+    "Contact": {
+        "before_validate": "helpdesk.phone_utils.normalize_contact_phones",
+        "before_save": "helpdesk.phone_utils.normalize_contact_phones",
+    },
 }
 
 standard_queries = {

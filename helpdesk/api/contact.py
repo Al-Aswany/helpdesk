@@ -7,6 +7,7 @@ from frappe.desk.reportview import delete_bulk
 from frappe.model.rename_doc import rename_doc
 
 from helpdesk.api.channel import customer_facing_email, is_synthetic_contact_email
+from helpdesk.phone_utils import normalize_phone_number
 from frappe.utils import validate_phone_number_with_country_code
 
 from helpdesk.utils import (
@@ -202,7 +203,7 @@ def create_contact(doc: dict, invite: bool = False) -> str:
     `email` a portal invitation for `customer`; otherwise adds the contact to `customer`
     directly. Needs create on Contact."""
     frappe.has_permission("Contact", "create", throw=True)
-    phone = doc.get("phone")
+    phone = normalize_phone_number(doc.get("phone"))
     if phone:
         validate_phone_number_with_country_code(phone, "Phone")
 
@@ -261,17 +262,20 @@ def edit_contact(name: str, doc: dict):
 
     phone_nos = doc.get("phone_nos")
     if phone_nos is not None:
+        normalized_phones = []
         for index, p in enumerate(phone_nos, start=1):
-            if phone := p.get("phone"):
+            phone = normalize_phone_number(p.get("phone"))
+            if phone:
                 validate_phone_number_with_country_code(phone, f"Phone-row {index}")
+            normalized_phones.append((phone, p.get("is_primary")))
         contact_doc.phone_nos = []
-        for p in phone_nos:
+        for phone, is_primary in normalized_phones:
             contact_doc.append(
                 "phone_nos",
                 {
-                    "phone": p.get("phone"),
-                    "is_primary_phone": p.get("is_primary"),
-                    "is_primary_mobile_no": p.get("is_primary"),
+                    "phone": phone,
+                    "is_primary_phone": is_primary,
+                    "is_primary_mobile_no": is_primary,
                 },
             )
 

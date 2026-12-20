@@ -139,7 +139,15 @@ test("Item 7: Follow-up pending ticket helpers distinguish awaiting-reply ticket
     true
   );
   assert.equal(
-    isTicketAwaitingAgentReply({ status: "Replied", status_category: "Paused" }),
+    isTicketAwaitingAgentReply({ status: "Awaiting Agent Reply", status_category: "Open" }),
+    true
+  );
+  assert.equal(
+    isTicketAwaitingAgentReply({ status: "Awaiting Agent Reply", status_category: "" }),
+    true
+  );
+  assert.equal(
+    isTicketAwaitingAgentReply({ status: "Awaiting Customer Reply", status_category: "Paused" }),
     false
   );
   assert.equal(
@@ -177,17 +185,17 @@ test("Item 7: Follow-up pending ticket helpers distinguish awaiting-reply ticket
     params: { ticketId: "42" },
   });
 
-  // Deterministic triage ordering: Open + SLA due earliest -> Open by modified desc -> Replied by modified desc
+  // Deterministic triage ordering: Open + SLA due earliest -> Awaiting Agent Reply by modified desc -> Awaiting Customer Reply by modified desc
   const rows = [
     {
       name: "10",
-      status: "Replied",
+      status: "Awaiting Customer Reply",
       status_category: "Paused",
       modified: "2026-12-13 15:00:00",
     },
     {
       name: "11",
-      status: "Open",
+      status: "Awaiting Agent Reply",
       status_category: "Open",
       first_responded_on: "2026-12-13 10:00:00",
       modified: "2026-12-13 14:00:00",
@@ -210,7 +218,7 @@ test("Item 7: Follow-up pending ticket helpers distinguish awaiting-reply ticket
     },
     {
       name: "14",
-      status: "Replied",
+      status: "Awaiting Customer Reply",
       status_category: "Paused",
       modified: "2026-12-13 16:00:00",
     },

@@ -161,7 +161,7 @@ function startCreate() {
 async function create() {
   const first_name = draft.first_name.trim();
   const email = draft.email.trim();
-  const phone = draft.phone.replace(/[\s()-]/g, "");
+  const phone = draft.phone.replace(/[\s().-]+/g, "");
   error.value = "";
   if (!first_name) {
     error.value = __("Enter the customer's name.");

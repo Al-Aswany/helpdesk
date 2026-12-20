@@ -150,7 +150,7 @@ def _my_pending_tickets(user: str, start: int) -> list:
     """All non-resolved/non-closed tickets assigned to ``user``.
 
     Deterministic triage sort order:
-    1. Open / customer-replied tickets (awaiting agent reply) before Paused/Replied tickets.
+    1. Open / Awaiting Agent Reply tickets (status_category == "Open") before Paused / Awaiting Customer Reply tickets.
     2. Among Open tickets, unfulfilled First Response SLA tickets first, earliest ``response_by`` first.
     3. Most recently modified first (``modified DESC``), then ``name DESC``.
     """

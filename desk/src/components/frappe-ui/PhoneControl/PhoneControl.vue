@@ -127,6 +127,12 @@ import { __ } from "@/translation";
 import { FormControl, Popover, TextInput } from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
 import countries from "./countries.json";
+import {
+  cleanIsd,
+  formatPhoneModel,
+  parsePhoneModel,
+  sanitizePhoneValue,
+} from "./phoneFormat";
 
 interface CountryInfo {
   code: string;
@@ -164,8 +170,8 @@ const id = useId();
 const countryCodes: Record<string, CountryInfo> = countries;
 
 const selectedCountry = ref<string | null>(null);
-const isd = computed(
-  () => countryCodes[selectedCountry.value ?? ""]?.isd ?? ""
+const isd = computed(() =>
+  cleanIsd(countryCodes[selectedCountry.value ?? ""]?.isd ?? "")
 );
 const flagCode = computed(
   () => countryCodes[selectedCountry.value ?? ""]?.code ?? ""
@@ -247,56 +253,11 @@ const descriptionClasses = computed(() => [
 ]);
 
 function parseValue(value: unknown) {
-  const phoneNumber =
-    typeof value === "string"
-      ? value
-      : typeof value === "number"
-      ? String(value)
-      : "";
-  if (!phoneNumber) {
-    localNumber.value = "";
-    return;
+  const parsed = parsePhoneModel(value, countryCodes);
+  if (parsed.country) {
+    selectedCountry.value = parsed.country;
   }
-
-  // Form 1: "+ISD-NUMBER" (canonical, with dash separator)
-  const dashIdx = phoneNumber.indexOf("-");
-  if (dashIdx > 0) {
-    const isdPart = phoneNumber.substring(0, dashIdx);
-    const numberPart = phoneNumber.substring(dashIdx + 1);
-    const match = Object.entries(countryCodes).find(
-      ([, info]) => info.isd === isdPart
-    );
-    if (match) {
-      selectedCountry.value = match[0];
-      localNumber.value = numberPart;
-      return;
-    }
-  }
-
-  // Form 2: "+ISDNUMBER"
-  // Pick the longest matching ISD prefix so +1 → US doesn't shadow +1242 → Bahamas.
-  if (phoneNumber.startsWith("+")) {
-    let bestName: string | null = null;
-    let bestIsd = "";
-
-    for (const [countryName, info] of Object.entries(countryCodes)) {
-      if (
-        info.isd &&
-        phoneNumber.startsWith(info.isd) &&
-        info.isd.length > bestIsd.length
-      ) {
-        bestName = countryName;
-        bestIsd = info.isd;
-      }
-    }
-    if (bestName) {
-      selectedCountry.value = bestName;
-      localNumber.value = phoneNumber.substring(bestIsd.length);
-      return;
-    }
-  }
-
-  localNumber.value = phoneNumber;
+  localNumber.value = parsed.localNumber;
 }
 
 function getDefaultCountry(): string | null {
@@ -327,12 +288,29 @@ function onBackspace() {
 }
 
 function emitValue() {
-  const number = localNumber.value;
-  if (!number) {
+  const raw = localNumber.value;
+  if (!raw || !raw.trim()) {
     model.value = "";
     return;
   }
-  model.value = isd.value ? `${isd.value}-${number}` : number;
+  const sanitized = sanitizePhoneValue(raw);
+  if (sanitized.startsWith("+")) {
+    const parsed = parsePhoneModel(sanitized, countryCodes);
+    if (parsed.country) {
+      selectedCountry.value = parsed.country;
+      if (localNumber.value !== parsed.localNumber) {
+        localNumber.value = parsed.localNumber;
+      }
+      model.value = formatPhoneModel(
+        countryCodes[parsed.country]?.isd,
+        parsed.localNumber
+      );
+      return;
+    }
+    model.value = sanitized;
+    return;
+  }
+  model.value = formatPhoneModel(isd.value, sanitized);
 }
 
 parseValue(model.value);
@@ -343,9 +321,7 @@ watch([localNumber, isd], emitValue);
 watch(
   () => model.value,
   (next) => {
-    const current = isd.value
-      ? `${isd.value}-${localNumber.value}`
-      : localNumber.value;
+    const current = formatPhoneModel(isd.value, localNumber.value);
     if (next === current) return;
     parseValue(next);
   }

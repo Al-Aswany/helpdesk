@@ -956,6 +956,7 @@ class HDTicket(Document, CustomerEditController):
 
         # if self.status_category == "Paused" and not new_ticket:
         if not new_ticket:
+            self.inchaa_wait_for_customer = 0
             self.status = self.ticket_reopen_status
             # flag for allowing status change when reply came in outside support portal
             self.flags.customer_reply_reopen = True
@@ -974,6 +975,8 @@ class HDTicket(Document, CustomerEditController):
         c.reference_name = self.name
         c.ignore_permissions = True
         c.ignore_mandatory = True
+        if not new_ticket:
+            c.flags.customer_reply_reopen = True
         c.save(ignore_permissions=True)
         if not new_ticket:
             capture_customer_event("customer_replied")
@@ -1286,12 +1289,33 @@ class HDTicket(Document, CustomerEditController):
             return None
         return frappe.db.get_single_value("HD Settings", "update_status_to") or None
 
+    def _waiting_for_customer_status(self) -> str:
+        """Return the Paused/waiting status to apply on explicit 'Reply and wait for customer'."""
+        configured = frappe.db.get_single_value("HD Settings", "update_status_to")
+        if configured and frappe.db.exists("HD Ticket Status", configured):
+            return configured
+        for candidate in ("Awaiting Customer Reply", "Replied"):
+            if frappe.db.exists("HD Ticket Status", candidate):
+                return candidate
+        return "Awaiting Customer Reply"
+
+    def _has_prior_communication(self, c) -> bool:
+        """True when this ticket already has an earlier public Communication besides ``c``."""
+        filters = {
+            "reference_doctype": "HD Ticket",
+            "reference_name": self.name,
+            "communication_type": "Communication",
+        }
+        if c and getattr(c, "name", None):
+            filters["name"] = ["!=", c.name]
+        return bool(frappe.db.exists("Communication", filters))
+
     def finish_customer_wait(self, waiting: bool):
         """Apply post-handoff status updates for an email reply."""
         self.reload()
         if waiting:
             if self.take_customer_wait():
-                self.status = "Replied"
+                self.status = self._waiting_for_customer_status()
             self.save(ignore_permissions=True)
             return
         if self.status_category == "Open" and not self.customer_replied_since_wait():
@@ -1315,9 +1339,14 @@ class HDTicket(Document, CustomerEditController):
             # A customer reply cancels a pending pause. The request time is kept
             # so a late acceptance cannot stamp the agent reply as the latest word.
             self.inchaa_wait_for_customer = 0
-            # check if agent has replied
-
-            if self.has_agent_replied:
+            # An inbound reply on an existing ticket (as opposed to brand-new ticket
+            # creation) moves the ticket to the configured reopen status
+            # (e.g. "Awaiting Agent Reply").
+            if (
+                self.has_agent_replied
+                or self._has_prior_communication(c)
+                or getattr(c.flags, "customer_reply_reopen", False)
+            ):
                 self.status = self.ticket_reopen_status
                 self.flags.reopened_by = c.sender
             else:
@@ -1345,7 +1374,7 @@ class HDTicket(Document, CustomerEditController):
             # later, after the message has been handed to the mail queue.
             if c.communication_medium == "Chat":
                 if self.take_customer_wait():
-                    self.status = "Replied"
+                    self.status = self._waiting_for_customer_status()
                 elif not newer_customer and self.status_category == "Open":
                     target_status = self._auto_update_status_target()
                     if target_status:

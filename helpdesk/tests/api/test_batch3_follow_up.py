@@ -46,7 +46,7 @@ class TestBatch3FollowUpMyPendingTickets(FrappeTestCase):
             update_modified=False,
         )
 
-        # 2. Open ticket (customer replied after first response) -> MUST be #2 (above Replied)
+        # 2. Awaiting Agent Reply ticket (customer replied after first response) -> MUST be #2 (above Awaiting Customer Reply)
         t_open_replied_customer = make_ticket(
             subject=f"{self.token} customer replied"
         )
@@ -55,21 +55,21 @@ class TestBatch3FollowUpMyPendingTickets(FrappeTestCase):
             "HD Ticket",
             t_open_replied_customer.name,
             {
-                "status": "Open",
+                "status": "Awaiting Agent Reply",
                 "first_responded_on": add_to_date(now, hours=-2),
                 "modified": add_to_date(now, minutes=-5),
             },
             update_modified=False,
         )
 
-        # 3. Replied (Paused) ticket assigned to me -> MUST be included (Item 7 rule: ALL non-resolved/closed)
+        # 3. Awaiting Customer Reply (Paused) ticket assigned to me -> MUST be included (Item 7 rule: ALL non-resolved/closed)
         t_replied = make_ticket(subject=f"{self.token} replied waiting")
         self._assign(t_replied.name, self.agent)
         frappe.db.set_value(
             "HD Ticket",
             t_replied.name,
             {
-                "status": "Replied",
+                "status": "Awaiting Customer Reply",
                 "modified": add_to_date(now, minutes=-1),
             },
             update_modified=False,
@@ -108,7 +108,7 @@ class TestBatch3FollowUpMyPendingTickets(FrappeTestCase):
         self.assertNotIn(t_other.name, names)
         self.assertNotIn(t_unassigned.name, names)
 
-        # Status categories clearly distinguish Open vs Paused (Replied)
+        # Status categories clearly distinguish Open vs Paused (Awaiting Customer Reply)
         by_name = {row["name"]: row for row in res["rows"]}
         self.assertEqual(by_name[t_open_urgent.name]["status_category"], "Open")
         self.assertEqual(by_name[t_open_replied_customer.name]["status_category"], "Open")

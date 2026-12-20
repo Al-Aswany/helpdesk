@@ -72,3 +72,5 @@ helpdesk.patches.mark_existing_sites_set_up
 helpdesk.patches.sanitize_welcome_ticket_description
 helpdesk.patches.move_banner_presets
 helpdesk.patches.reorder_default_ticket_list_columns
+helpdesk.patches.replace_replied_with_awaiting_statuses
+helpdesk.patches.normalize_contact_phones

@@ -1,8 +1,12 @@
 <template>
-  <div v-if="ticket.doc?.name && feedReady" :key="ticketId" class="flex-1">
+  <div
+    v-if="ticket.doc?.name && feedReady"
+    :key="ticketId"
+    class="flex flex-1 min-h-0 flex-col overflow-hidden"
+  >
     <TicketHeader :viewers="viewers" />
-    <div class="h-full flex overflow-hidden">
-      <div class="flex-1 flex flex-col overflow-hidden min-w-[300px]">
+    <div class="flex flex-1 min-h-0 overflow-hidden">
+      <div class="flex-1 flex min-h-0 flex-col overflow-hidden min-w-[300px]">
         <!-- Tabs & Communication Area -->
         <TicketActivityPanel />
       </div>

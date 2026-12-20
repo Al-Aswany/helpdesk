@@ -35,15 +35,26 @@ class TestReplyAndWait(FrappeTestCase):
 		self.previous = frappe.db.get_value(
 			"HD Settings",
 			"HD Settings",
-			["auto_update_status", "update_status_to", "enable_reply_email_via_agent"],
+			[
+				"auto_update_status",
+				"update_status_to",
+				"ticket_reopen_status",
+				"enable_reply_email_via_agent",
+			],
 			as_dict=True,
 		)
 		frappe.db.set_single_value("HD Settings", "auto_update_status", 1)
-		frappe.db.set_single_value("HD Settings", "update_status_to", "Replied")
+		frappe.db.set_single_value("HD Settings", "update_status_to", "Awaiting Customer Reply")
+		frappe.db.set_single_value("HD Settings", "ticket_reopen_status", "Awaiting Agent Reply")
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
-		for field in ("auto_update_status", "update_status_to", "enable_reply_email_via_agent"):
+		for field in (
+			"auto_update_status",
+			"update_status_to",
+			"ticket_reopen_status",
+			"enable_reply_email_via_agent",
+		):
 			frappe.db.set_single_value("HD Settings", field, self.previous.get(field))
 
 	def reload(self):
@@ -58,23 +69,23 @@ class TestReplyAndWait(FrappeTestCase):
 		self.assertEqual(ticket.status, "Open")
 		self.assertNotEqual(ticket.agreement_status, "Paused")
 
-	def test_agent_public_reply_updates_status_to_replied_when_auto_update_is_on(self):
+	def test_agent_public_reply_updates_status_to_awaiting_customer_reply_when_auto_update_is_on(self):
 		frappe.db.set_single_value("HD Settings", "enable_reply_email_via_agent", 0)
 		self.ticket.reply_via_agent(message="<p>On it</p>", to="customer@example.com")
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Replied")
+		self.assertEqual(ticket.status, "Awaiting Customer Reply")
 		self.assertEqual(ticket.status_category, "Paused")
 
-		# Customer reply reopens the ticket
+		# Customer reply reopens the ticket to Awaiting Agent Reply
 		chat(self.ticket.name, "Received")
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Open")
+		self.assertEqual(ticket.status, "Awaiting Agent Reply")
 		self.assertEqual(ticket.status_category, "Open")
 
-		# Agent Chat reply (WhatsApp/Messenger/Instagram/Platform) moves Open -> Replied
+		# Agent Chat reply (WhatsApp/Messenger/Instagram/Platform) moves Awaiting Agent Reply -> Awaiting Customer Reply
 		chat(self.ticket.name, "Sent")
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Replied")
+		self.assertEqual(ticket.status, "Awaiting Customer Reply")
 		self.assertEqual(ticket.status_category, "Paused")
 
 	def test_internal_comment_does_not_flip_status_or_fulfill_first_response(self):
@@ -89,7 +100,7 @@ class TestReplyAndWait(FrappeTestCase):
 		self.ticket.arm_customer_wait()
 		chat(self.ticket.name, "Sent")
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Replied")
+		self.assertEqual(ticket.status, "Awaiting Customer Reply")
 		self.assertEqual(ticket.status_category, "Paused")
 		self.assertEqual(ticket.agreement_status, "Paused")
 		self.assertIsNotNone(ticket.on_hold_since)
@@ -97,7 +108,7 @@ class TestReplyAndWait(FrappeTestCase):
 
 		chat(self.ticket.name, "Received")
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Open")
+		self.assertEqual(ticket.status, "Awaiting Agent Reply")
 		self.assertEqual(ticket.status_category, "Open")
 		self.assertNotEqual(ticket.agreement_status, "Paused")
 		self.assertIsNone(ticket.on_hold_since)
@@ -106,11 +117,13 @@ class TestReplyAndWait(FrappeTestCase):
 		self.ticket.arm_customer_wait()
 		chat(self.ticket.name, "Received")
 		self.reload()
-		self.assertEqual(self.ticket.status, "Open")
+		self.assertEqual(self.ticket.status, "Awaiting Agent Reply")
+		self.assertEqual(self.ticket.status_category, "Open")
 		self.assertFalse(self.ticket.inchaa_wait_for_customer)
 		chat(self.ticket.name, "Sent")
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Open")
+		self.assertEqual(ticket.status, "Awaiting Agent Reply")
+		self.assertEqual(ticket.status_category, "Open")
 		self.assertNotEqual(ticket.agreement_status, "Paused")
 		self.assertFalse(ticket.inchaa_wait_requested_on)
 
@@ -118,14 +131,15 @@ class TestReplyAndWait(FrappeTestCase):
 		self.ticket.arm_customer_wait()
 		sent = chat(self.ticket.name, "Sent")
 		self.reload()
-		self.assertEqual(self.ticket.status, "Replied")
+		self.assertEqual(self.ticket.status, "Awaiting Customer Reply")
 		chat(self.ticket.name, "Received")
 		self.reload()
 		agent_reply = self.ticket.last_agent_response
 		sent.reload()
 		sent.save(ignore_permissions=True)
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Open")
+		self.assertEqual(ticket.status, "Awaiting Agent Reply")
+		self.assertEqual(ticket.status_category, "Open")
 		self.assertEqual(ticket.last_agent_response, agent_reply)
 		self.assertGreater(ticket.last_customer_response, ticket.last_agent_response)
 
@@ -174,7 +188,7 @@ class TestReplyAndWait(FrappeTestCase):
 				wait_for_customer=1,
 			)
 		ticket = self.reload()
-		self.assertEqual(ticket.status, "Replied")
+		self.assertEqual(ticket.status, "Awaiting Customer Reply")
 		self.assertEqual(ticket.agreement_status, "Paused")
 
 	def test_a_failed_channel_send_clears_the_wait(self):
