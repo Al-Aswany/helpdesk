@@ -330,6 +330,9 @@ class TestCommentTrustBoundary(CoreCommentsTestCase):
         self.assertNotIn(
             f"comment:{comment.name}", [a["key"] for a in timeline["activities"]]
         )
+        from helpdesk.helpdesk.doctype.hd_ticket.api import get_ticket_activities
+
+        self.assertEqual(get_ticket_activities(ticket.name)["comments"], [])
 
     def test_ticket_payload_omits_the_comment_cache(self):
         """Core caches comment and email snippets in `_comments`, which skips
@@ -339,10 +342,14 @@ class TestCommentTrustBoundary(CoreCommentsTestCase):
         self.assertNotIn("_comments", get_one(ticket.name))
 
     def test_agent_reads_comments(self):
+        from helpdesk.helpdesk.doctype.hd_ticket.api import get_ticket_activities
+
         ticket = make_ticket()
         comment = self.make_comment(ticket, "internal note")
         frappe.set_user(AGENT_TWO)
         self.assertTrue(frappe.has_permission("Comment", "read", comment.name))
+        activities = get_ticket_activities(ticket.name)
+        self.assertEqual([c["name"] for c in activities["comments"]], [comment.name])
 
     def test_deactivated_agent_is_not_an_agent(self):
         ticket = make_ticket()

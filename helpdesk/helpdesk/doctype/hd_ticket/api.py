@@ -12,6 +12,7 @@ from pypika import Order
 
 from helpdesk.api.channel import get_ticket_channel, is_technical_identity
 from helpdesk.api.doc import handle_at_me_support
+from helpdesk.extends.comment import can_see_ticket_comments
 from helpdesk.helpdesk.doctype.hd_form_script.hd_form_script import get_form_script
 from helpdesk.helpdesk.doctype.hd_settings.helpers import get_rendered_banner_msg
 from helpdesk.helpdesk.doctype.hd_ticket.ticket_origin import TICKET_ORIGIN_FIELDS
@@ -698,6 +699,34 @@ def get_recent_tickets(ticket: str):
             or []
         )
     return org_tickets + user_tickets
+
+
+def get_comments(ticket: str):
+    if not can_see_ticket_comments(ticket):
+        return []
+    QBComment = frappe.qb.DocType("Comment")
+    comments = (
+        frappe.qb.from_(QBComment)
+        .select(
+            QBComment.name,
+            QBComment.comment_email.as_("commented_by"),
+            QBComment.content,
+            QBComment.creation,
+            QBComment.is_pinned,
+            QBComment.owner,
+        )
+        .where(QBComment.reference_doctype == "HD Ticket")
+        .where(QBComment.reference_name == str(ticket))
+        .where(QBComment.comment_type == "Comment")
+        .orderby(QBComment.creation, order=Order.asc)
+        .run(as_dict=True)
+    )
+    attachments = get_attachments_by_name("Comment", [c.name for c in comments])
+    for c in comments:
+        c.commented_by = c.commented_by or c.owner
+        c.user = get_user_info_for_avatar(c.commented_by)
+        c.attachments = attachments.get(c.name, [])
+    return comments
 
 
 def get_history(ticket: str):
