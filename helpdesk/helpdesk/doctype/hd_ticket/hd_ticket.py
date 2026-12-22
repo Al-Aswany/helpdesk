@@ -1183,8 +1183,8 @@ class HDTicket(Document, CustomerEditController):
         """Mark the next successful send as 'Reply and wait for customer'."""
         self.db_set(
             {
-                "inchaa_wait_for_customer": 1,
-                "inchaa_wait_requested_on": now_datetime(),
+                "wait_for_customer": 1,
+                "wait_requested_on": now_datetime(),
             },
             update_modified=False,
         )
@@ -1192,14 +1192,14 @@ class HDTicket(Document, CustomerEditController):
     def clear_customer_wait(self):
         self.db_set(
             {
-                "inchaa_wait_for_customer": 0,
-                "inchaa_wait_requested_on": None,
+                "wait_for_customer": 0,
+                "wait_requested_on": None,
             },
             update_modified=False,
         )
 
     def customer_replied_since_wait(self) -> bool:
-        requested = self.inchaa_wait_requested_on
+        requested = self.get("wait_requested_on")
         if not requested:
             return False
         return bool(
@@ -1216,10 +1216,10 @@ class HDTicket(Document, CustomerEditController):
 
     def take_customer_wait(self) -> bool:
         """Consume the wait. Pause only when no customer reply is already newer."""
-        armed = cint(self.inchaa_wait_for_customer)
+        armed = cint(self.get("wait_for_customer"))
         newer = self.customer_replied_since_wait()
-        self.inchaa_wait_for_customer = 0
-        self.inchaa_wait_requested_on = None
+        self.wait_for_customer = 0
+        self.wait_requested_on = None
         return bool(armed) and not newer
 
     def finish_customer_wait(self, waiting: bool):
@@ -1245,7 +1245,7 @@ class HDTicket(Document, CustomerEditController):
         if c.sent_or_received == "Received":
             # A customer reply cancels a pending pause. The request time is kept
             # so a late acceptance cannot stamp the agent reply as the latest word.
-            self.inchaa_wait_for_customer = 0
+            self.wait_for_customer = 0
             # check if agent has replied
 
             if self.has_agent_replied:

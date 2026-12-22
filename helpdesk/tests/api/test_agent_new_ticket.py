@@ -87,7 +87,7 @@ class TestFindContacts(FrappeTestCase):
         self.assertIn(contact, [row.name for row in find_contacts(email)])
 
     def test_a_channel_placeholder_address_is_not_shown(self) -> None:
-        contact = create_contact("Channel Customer", f"wa-{unique_name('x')}@wa.inchaa.invalid", user=False)[
+        contact = create_contact("Channel Customer", f"wa-{unique_name('x')}@wa.stratos.invalid", user=False)[
             "contact"
         ]
         frappe.set_user(self.agent)

@@ -1139,8 +1139,11 @@ def delete_default_views(user: str) -> None:
 
 def make_tagged_ticket(team: str, created_on: str, *tags: str):
     """A ticket for `team` created at `created_on`, carrying the given tags."""
-    with freeze_time(created_on):
-        ticket = make_ticket(subject="Tag chart", agent_group=team)
+    ticket = make_ticket(subject="Tag chart", agent_group=team)
+    frappe.db.sql(
+        "UPDATE `tabHD Ticket` SET creation = %s WHERE name = %s",
+        (created_on, ticket.name),
+    )
     for tag in tags:
         ticket.add_tag(tag)
     return ticket

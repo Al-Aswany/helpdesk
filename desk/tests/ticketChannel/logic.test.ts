@@ -55,7 +55,7 @@ function outbound(extra: Partial<OutboundRow> = {}): OutboundRow {
   };
 }
 
-const TECHNICAL = "wa-0123@wa.inchaa.invalid";
+const TECHNICAL = "wa-0123@wa.stratos.invalid";
 
 test("technical identities are never offered the email composer", () => {
   assert.equal(isTechnicalIdentity(TECHNICAL), true);
@@ -182,7 +182,7 @@ test("an Instagram ticket stays unavailable and is not offered as email", () => 
       reply: { enabled: false, max_length: 1 },
       capabilities: { text: false, media: false, templates: false },
     }),
-    raisedBy: "ig-abc@ig.inchaa.invalid",
+    raisedBy: "ig-abc@ig.stratos.invalid",
     activities: "loaded",
   });
   assert.equal(mode.mode, "unavailable");
@@ -269,10 +269,7 @@ test("outbound states are shown as the backend reports them, never as delivered 
   assert.equal(conflict.state, "Conflict");
   assert.equal(conflict.kept, true);
   assert.match(conflict.detail, /final status|newer/i);
-  assert.equal(
-    outboundView(outbound({ state: "Uncertain" })).kept,
-    true
-  );
+  assert.equal(outboundView(outbound({ state: "Uncertain" })).kept, true);
 });
 
 test("seen and delivered receipts stay monotonic in the badge", () => {
@@ -283,7 +280,10 @@ test("seen and delivered receipts stay monotonic in the badge", () => {
   assert.equal(seen.pending, false);
   assert.match(seen.detail, /Seen by the customer/);
 
-  const deliveredPhone = outboundView(outbound({ state: "Delivered" }), "WhatsApp");
+  const deliveredPhone = outboundView(
+    outbound({ state: "Delivered" }),
+    "WhatsApp"
+  );
   assert.equal(deliveredPhone.label, "Delivered");
   assert.match(deliveredPhone.detail, /customer's phone/);
 
@@ -299,12 +299,30 @@ test("seen and delivered receipts stay monotonic in the badge", () => {
   assert.equal(accepted.label, "Accepted");
   assert.match(accepted.detail, /not confirmed/i);
 
-  assert.equal(hasOpenReceiptWatch([outbound({ state: "Delivered" })], "whatsapp"), true);
-  assert.equal(hasOpenReceiptWatch([outbound({ state: "Read" })], "whatsapp"), false);
-  assert.equal(hasOpenReceiptWatch([outbound({ state: "Delivered" })], "messenger"), false);
-  assert.equal(hasOpenReceiptWatch([outbound({ state: "Accepted" })], "instagram"), true);
-  assert.equal(hasOpenReceiptWatch([outbound({ state: "Accepted" })], "messenger"), true);
-  assert.equal(hasAwaitingReceiptRows([outbound({ state: "Delivered" })]), false);
+  assert.equal(
+    hasOpenReceiptWatch([outbound({ state: "Delivered" })], "whatsapp"),
+    true
+  );
+  assert.equal(
+    hasOpenReceiptWatch([outbound({ state: "Read" })], "whatsapp"),
+    false
+  );
+  assert.equal(
+    hasOpenReceiptWatch([outbound({ state: "Delivered" })], "messenger"),
+    false
+  );
+  assert.equal(
+    hasOpenReceiptWatch([outbound({ state: "Accepted" })], "instagram"),
+    true
+  );
+  assert.equal(
+    hasOpenReceiptWatch([outbound({ state: "Accepted" })], "messenger"),
+    true
+  );
+  assert.equal(
+    hasAwaitingReceiptRows([outbound({ state: "Delivered" })]),
+    false
+  );
   assert.equal(hasAwaitingReceiptRows([outbound({ state: "Read" })]), false);
 });
 
@@ -380,7 +398,7 @@ test("messages become chat cards without the technical address", () => {
     {
       name: "COM-1",
       subject: "s",
-      content: '<div class="inchaa-whatsapp-text">hello &lt;b&gt;</div>',
+      content: '<div class="stratos-whatsapp-text">hello &lt;b&gt;</div>',
       creation: "2026-10-17 09:00:00",
       communication_medium: "Chat",
       sent_or_received: "Received",

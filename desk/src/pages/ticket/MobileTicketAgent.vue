@@ -293,10 +293,7 @@ import {
 import ChannelIcon from "@/components/channel/ChannelIcon.vue";
 import TicketCallActions from "@/components/ticket/TicketCallActions.vue";
 import TicketTimeline from "@/components/ticket-agent/timeline/TicketTimeline.vue";
-import {
-  sourceLabel,
-  useChannelPolling,
-} from "@/composables/ticketChannel";
+import { sourceLabel, useChannelPolling } from "@/composables/ticketChannel";
 import LucideMessageSquare from "~icons/lucide/message-square";
 
 // Lives in studio/ so Studio pages can use it as a block too.
@@ -396,13 +393,7 @@ watchEffect(async () => {
 
 // On mobile, collapse all custom actions into a single three-dot group
 const mobileCustomActions = computed(() => {
-  const items: { label: string; onClick: () => void }[] = [
-    {
-      label: __("Schedule callback"),
-      onClick: () =>
-        router.push({ name: "FollowUp", query: { ticket: props.ticketId } }),
-    },
-  ];
+  const items: { label: string; onClick: () => void }[] = [];
 
   for (const action of customActions.value) {
     if (action.group) {

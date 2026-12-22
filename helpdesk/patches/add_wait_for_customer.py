@@ -8,7 +8,7 @@ def execute():
 		{
 			"HD Ticket": [
 				{
-					"fieldname": "inchaa_wait_for_customer",
+					"fieldname": "wait_for_customer",
 					"label": "Wait for customer",
 					"fieldtype": "Check",
 					"insert_after": "status",
@@ -17,10 +17,10 @@ def execute():
 					"no_copy": 1,
 				},
 				{
-					"fieldname": "inchaa_wait_requested_on",
+					"fieldname": "wait_requested_on",
 					"label": "Wait requested on",
 					"fieldtype": "Datetime",
-					"insert_after": "inchaa_wait_for_customer",
+					"insert_after": "wait_for_customer",
 					"hidden": 1,
 					"read_only": 1,
 					"no_copy": 1,

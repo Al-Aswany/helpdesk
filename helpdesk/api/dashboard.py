@@ -590,7 +590,7 @@ def get_ticket_priority_chart_data(
 # those shapes go through the same `get_all` call the other master charts use.
 _CHANNEL_SQL_FILTERS = {"creation", "agent_group", "_assign"}
 # DonutChart folds the tail past this into "Others". The named channels
-# (WhatsApp, Messenger, Instagram, Inchaa Platform, Phone, Portal, Email)
+# (WhatsApp, Messenger, Instagram, Phone, Portal, Email, etc.)
 # need to stay visible together.
 _CHANNEL_MAX_SLICES = 12
 
@@ -601,10 +601,11 @@ def get_ticket_channel_chart_data(
     """
     Get ticket channel chart data for the dashboard.
 
-    A non-blank `inchaa_source_channel` wins when that column exists. Otherwise
-    portal tickets are "Portal" and everything else is "Email". `filters` is the
-    same date, team, and assignee scope the other master charts pass to
-    `frappe.get_all`; the counts stay inside that scope.
+    A non-blank channel field configured via the `helpdesk_ticket_channel_field`
+    hook wins when that column exists on `HD Ticket`. Otherwise portal tickets
+    are "Portal" and everything else is "Email". `filters` is the same date,
+    team, and assignee scope the other master charts pass to `frappe.get_all`;
+    the counts stay inside that scope.
     """
     result = ticket_channel_counts(filters or {})
     chart = get_pie_chart_config(
@@ -627,13 +628,18 @@ def ticket_channel_counts(filters: dict | None = None) -> list[dict]:
     return _sort_channel_rows(_channel_counts_via_query(filters))
 
 
-def _hd_ticket_has_source_channel() -> bool:
-    return bool(frappe.db.has_column(HD_TICKET, "inchaa_source_channel"))
+def _ticket_channel_column() -> str | None:
+    from helpdesk.api.channel import ticket_channel_field
+
+    fieldname = ticket_channel_field()
+    if not fieldname or not frappe.db.has_column(HD_TICKET, fieldname):
+        return None
+    return fieldname
 
 
-def _channel_label(row, has_source: bool) -> str:
-    if has_source:
-        source = (row.get("inchaa_source_channel") or "").strip()
+def _channel_label(row, source_field: str | None) -> str:
+    if source_field:
+        source = (row.get(source_field) or "").strip()
         if source:
             return source
     return "Portal" if cint(row.get("via_customer_portal")) == 1 else "Email"
@@ -641,10 +647,11 @@ def _channel_label(row, has_source: bool) -> str:
 
 def _channel_expression(ticket):
     portal = ticket.via_customer_portal == 1
-    if not _hd_ticket_has_source_channel():
+    source_field = _ticket_channel_column()
+    if not source_field:
         return Case().when(portal, "Portal").else_("Email")
 
-    trimmed = Function("TRIM", ticket.inchaa_source_channel)
+    trimmed = Function("TRIM", ticket[source_field])
     present = Function("NULLIF", trimmed, "")
     return Case().when(present.isnotnull(), trimmed).when(portal, "Portal").else_("Email")
 
@@ -696,13 +703,13 @@ def _channel_counts_via_query(filters: dict) -> list[dict]:
 
 def _channel_counts_via_get_all(filters: dict) -> list[dict]:
     """Same filters as the other charts when the dict carries something else."""
-    has_source = _hd_ticket_has_source_channel()
+    source_field = _ticket_channel_column()
     fields = ["via_customer_portal"]
-    if has_source:
-        fields.append("inchaa_source_channel")
+    if source_field:
+        fields.append(source_field)
     counts: dict[str, int] = {}
     for row in frappe.get_all(HD_TICKET, fields=fields, filters=filters):
-        label = _channel_label(row, has_source)
+        label = _channel_label(row, source_field)
         counts[label] = counts.get(label, 0) + 1
     return [{"channel": label, "count": count} for label, count in counts.items()]
 

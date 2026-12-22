@@ -70,17 +70,20 @@ def is_technical_identity(address: str | None) -> bool:
     return bool(address) and str(address).strip().lower().endswith(TECHNICAL_SUFFIX)
 
 
-# Contacts created for a channel or the Inchaa platform. The address is stored
-# for identity and deduplication. It is not a mailbox, so the Contacts UI hides it.
-# Match these domains only: a local part such as "wa-" or "c-" on any other
-# domain is a real customer address.
+# Contacts created for a messaging channel. The address is stored for identity
+# and deduplication. It is not a mailbox, so the Contacts UI hides it. Match
+# these RFC 2606 ".stratos.invalid" domains only: a local part such as "wa-"
+# or "c-" on any other domain is a real customer address.
 SYNTHETIC_CONTACT_DOMAINS = frozenset(
     {
-        "platform.inchaa.invalid",
-        "fb.inchaa.invalid",
-        "ig.inchaa.invalid",
-        "wa.inchaa.invalid",
+        "portal.stratos.invalid",
+        "fb.stratos.invalid",
+        "ig.stratos.invalid",
+        "wa.stratos.invalid",
     }
+)
+_STRATOS_SUBDOMAIN_PATTERN = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.stratos\.invalid$"
 )
 
 
@@ -96,7 +99,10 @@ def is_synthetic_contact_email(address: str | None) -> bool:
     email = _bare_email(address)
     if email.count("@") != 1:
         return False
-    return email.rsplit("@", 1)[1].rstrip(".") in SYNTHETIC_CONTACT_DOMAINS
+    domain = email.rsplit("@", 1)[1].rstrip(".")
+    return domain in SYNTHETIC_CONTACT_DOMAINS or bool(
+        _STRATOS_SUBDOMAIN_PATTERN.fullmatch(domain)
+    )
 
 
 def customer_facing_email(primary: str | None, others: list[str] | None = None) -> str:

@@ -9,15 +9,15 @@
           class="size-4 shrink-0 text-ink-gray-6"
         />
         <div class="flex min-w-0 flex-col truncate">
-        <Breadcrumbs :items="breadcrumbs" class="breadcrumbs -ms-0.5">
-          <template #prefix="{ item }">
-            <Icon
-              v-if="item.icon"
-              :icon="item.icon"
-              class="me-1 h-4 flex items-center justify-center self-center"
-            />
-          </template>
-        </Breadcrumbs>
+          <Breadcrumbs :items="breadcrumbs" class="breadcrumbs -ms-0.5">
+            <template #prefix="{ item }">
+              <Icon
+                v-if="item.icon"
+                :icon="item.icon"
+                class="me-1 h-4 flex items-center justify-center self-center"
+              />
+            </template>
+          </Breadcrumbs>
         </div>
       </div>
     </template>
@@ -252,33 +252,20 @@ const showMergeOption = computed(() => {
   );
 });
 const defaultActions = computed(() => {
-  const items = [
-    {
-      label: __("Schedule callback"),
-      icon: LucidePhone,
-      condition: () => !!ticket.value.doc?.name,
-      onClick: () =>
-        router.push({
-          name: "FollowUp",
-          query: { ticket: ticket.value.doc.name },
-        }),
-    },
-  ];
-
-  if (showMergeOption.value) {
-    items.push({
-      label: __("Merge Ticket"),
-      icon: LucideMerge,
-      condition: () => !ticket.value.doc.is_merged,
-      onClick: () => (showMergeModal.value = true),
-    });
-  }
+  if (!showMergeOption.value) return [];
 
   return [
     {
       group: __("Default actions"),
       hideLabel: true,
-      options: items,
+      options: [
+        {
+          label: __("Merge Ticket"),
+          icon: LucideMerge,
+          condition: () => !ticket.value.doc.is_merged,
+          onClick: () => (showMergeModal.value = true),
+        },
+      ],
     },
   ];
 });

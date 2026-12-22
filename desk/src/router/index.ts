@@ -131,13 +131,6 @@ const portalRoutes = [
     component: () => import("@/pages/call-logs/CallLogs.vue"),
   },
 
-  {
-    path: "/follow-up",
-    name: "FollowUp",
-    component: () => import("@/pages/follow-up/FollowUp.vue"),
-    meta: { agent: true },
-  },
-
   // Additonal routes
   {
     path: "/:pathMatch(.*)*",

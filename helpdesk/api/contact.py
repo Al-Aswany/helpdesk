@@ -89,14 +89,22 @@ def merge_contacts(source: str, target: str) -> str:
 
     # A merge moves links but deletes the source's own rows, so they are copied first.
     _copy_contact_details(source, target)
-    open_source = frappe.db.get_value("HD Callback", {"open_contact": source}, "name")
-    open_target = frappe.db.get_value("HD Callback", {"open_contact": target}, "name")
+    has_callbacks = frappe.db.table_exists("HD Callback")
+    open_source = (
+        frappe.db.get_value("HD Callback", {"open_contact": source}, "name")
+        if has_callbacks
+        else None
+    )
+    open_target = (
+        frappe.db.get_value("HD Callback", {"open_contact": target}, "name")
+        if has_callbacks
+        else None
+    )
     rename_doc(
         "Contact", source, target, merge=True, force=True, ignore_permissions=True, show_alert=False
     )
     if open_source:
         _settle_open_callback(open_source, open_target, target)
-    _refresh_outreach(target)
     return target
 
 
@@ -145,14 +153,6 @@ def _settle_open_callback(moved: str, kept: str | None, target: str) -> None:
             "completed_by": frappe.session.user,
         },
     )
-
-
-def _refresh_outreach(contact: str) -> None:
-    try:
-        from inchaa_custmization.integrations.ziwo.outreach import refresh_contact_summary
-    except ImportError:
-        return
-    refresh_contact_summary(contact)
 
 
 @frappe.whitelist()
@@ -369,11 +369,28 @@ def _without_internal_staff_contacts(rows):
     """Drop contacts linked to a System User from an agent search result."""
     if not rows:
         return rows
-    try:
-        from inchaa_custmization.integrations.contact_access import system_user_contact_names
-    except ImportError:
+    names = [row.get("name") for row in rows if row.get("name")]
+    if not names:
         return rows
-    hidden = system_user_contact_names([row.get("name") for row in rows if row.get("name")])
+    linked = frappe.get_all(
+        "Contact",
+        filters={"name": ["in", names]},
+        fields=["name", "user"],
+        limit=len(names),
+    )
+    users = [item.user for item in linked if item.user]
+    if not users:
+        return rows
+    system_users = set(
+        frappe.get_all(
+            "User",
+            filters={"name": ["in", users], "user_type": "System User"},
+            pluck="name",
+        )
+    )
+    if "Administrator" in users:
+        system_users.add("Administrator")
+    hidden = {item.name for item in linked if item.user in system_users}
     if not hidden:
         return rows
     return [row for row in rows if row.get("name") not in hidden]

@@ -66,7 +66,7 @@ class TestReplyAndWait(FrappeTestCase):
 		self.assertEqual(ticket.status_category, "Paused")
 		self.assertEqual(ticket.agreement_status, "Paused")
 		self.assertIsNotNone(ticket.on_hold_since)
-		self.assertFalse(ticket.inchaa_wait_for_customer)
+		self.assertFalse(ticket.wait_for_customer)
 
 		chat(self.ticket.name, "Received")
 		ticket = self.reload()
@@ -80,12 +80,12 @@ class TestReplyAndWait(FrappeTestCase):
 		chat(self.ticket.name, "Received")
 		self.reload()
 		self.assertEqual(self.ticket.status, "Open")
-		self.assertFalse(self.ticket.inchaa_wait_for_customer)
+		self.assertFalse(self.ticket.wait_for_customer)
 		chat(self.ticket.name, "Sent")
 		ticket = self.reload()
 		self.assertEqual(ticket.status, "Open")
 		self.assertNotEqual(ticket.agreement_status, "Paused")
-		self.assertFalse(ticket.inchaa_wait_requested_on)
+		self.assertFalse(ticket.wait_requested_on)
 
 	def test_a_late_delivery_receipt_does_not_bury_a_newer_customer_reply(self):
 		self.ticket.arm_customer_wait()
@@ -125,7 +125,7 @@ class TestReplyAndWait(FrappeTestCase):
 		ticket = self.reload()
 		self.assertEqual(ticket.status, "Open")
 		self.assertNotEqual(ticket.agreement_status, "Paused")
-		self.assertFalse(ticket.inchaa_wait_for_customer)
+		self.assertFalse(ticket.wait_for_customer)
 
 	def test_a_successful_email_wait_pauses_after_the_message_is_handed_off(self):
 		frappe.db.set_single_value("HD Settings", "enable_reply_email_via_agent", 1)
@@ -172,5 +172,5 @@ class TestReplyAndWait(FrappeTestCase):
 			)
 		ticket = self.reload()
 		self.assertEqual(ticket.status, "Open")
-		self.assertFalse(ticket.inchaa_wait_for_customer)
-		self.assertFalse(ticket.inchaa_wait_requested_on)
+		self.assertFalse(ticket.wait_for_customer)
+		self.assertFalse(ticket.wait_requested_on)

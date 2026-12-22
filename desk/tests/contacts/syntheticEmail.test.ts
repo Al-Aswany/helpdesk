@@ -13,24 +13,32 @@ const contactPage = readFileSync(
 
 test("synthetic identity domains are hidden and real addresses are kept", () => {
   for (const address of [
-    "c-abc@platform.inchaa.invalid",
-    "fb-abc@fb.inchaa.invalid",
-    "ig-abc@ig.inchaa.invalid",
-    "wa-abc@wa.inchaa.invalid",
-    "WA-ABC@WA.INCHAA.INVALID",
+    "c-abc@portal.stratos.invalid",
+    "fb-abc@fb.stratos.invalid",
+    "ig-abc@ig.stratos.invalid",
+    "wa-abc@wa.stratos.invalid",
+    "WA-ABC@WA.STRATOS.INVALID",
   ]) {
     assert.equal(isSyntheticContactEmail(address), true);
     assert.equal(customerFacingEmail(address), "");
   }
   assert.equal(isSyntheticContactEmail("wa-support@example.com"), false);
   assert.equal(isSyntheticContactEmail("c-ops@example.com"), false);
-  assert.equal(customerFacingEmail("wa-support@example.com"), "wa-support@example.com");
+  assert.equal(isSyntheticContactEmail("person@notstratos.invalid"), false);
   assert.equal(
-    customerFacingEmail("fb-abc@fb.inchaa.invalid", ["person@example.com"]),
+    isSyntheticContactEmail("person@wa.stratos.invalid.example.com"),
+    false
+  );
+  assert.equal(
+    customerFacingEmail("wa-support@example.com"),
+    "wa-support@example.com"
+  );
+  assert.equal(
+    customerFacingEmail("fb-abc@fb.stratos.invalid", ["person@example.com"]),
     "person@example.com"
   );
   assert.equal(
-    customerFacingEmail("person@example.com", ["wa-abc@wa.inchaa.invalid"]),
+    customerFacingEmail("person@example.com", ["wa-abc@wa.stratos.invalid"]),
     "person@example.com"
   );
 });
@@ -42,7 +50,10 @@ test("the contact page shows the shared customer address", () => {
 
 test("agents can edit a contact while delete and merge stay with managers", () => {
   assert.match(contactPage, /v-if="isAgent"/);
-  assert.match(contactPage, /const \{ isManager, isAgent \} = useAuthStore\(\)/);
+  assert.match(
+    contactPage,
+    /const \{ isManager, isAgent \} = useAuthStore\(\)/
+  );
   assert.match(contactPage, /v-if="hasPermission\(\)"/);
   assert.match(contactPage, /__\("Merge into another contact"\)/);
   assert.match(contactPage, /__\("Delete"\)/);
@@ -60,7 +71,10 @@ test("the contacts list offers create to the signed-in agent", () => {
   assert.ok(listPage.includes("__('Create')"));
   assert.equal(listPage.includes("hasPermission"), false);
   const dialog = readFileSync(
-    new URL("../../src/components/contact/EditContactDialog.vue", import.meta.url),
+    new URL(
+      "../../src/components/contact/EditContactDialog.vue",
+      import.meta.url
+    ),
     "utf8"
   );
   assert.ok(dialog.includes("__('Company Name')"));

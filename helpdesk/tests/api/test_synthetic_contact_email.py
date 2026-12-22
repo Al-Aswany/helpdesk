@@ -8,15 +8,15 @@ from helpdesk.test_utils import create_agent, create_contact, make_ticket, uniqu
 
 
 DOMAINS = {
-	"platform": "platform.inchaa.invalid",
-	"fb": "fb.inchaa.invalid",
-	"ig": "ig.inchaa.invalid",
-	"wa": "wa.inchaa.invalid",
+	"portal": "portal.stratos.invalid",
+	"fb": "fb.stratos.invalid",
+	"ig": "ig.stratos.invalid",
+	"wa": "wa.stratos.invalid",
 }
 
 
 def _address(channel: str) -> str:
-	prefix = {"platform": "c", "fb": "fb", "ig": "ig", "wa": "wa"}[channel]
+	prefix = {"portal": "c", "fb": "fb", "ig": "ig", "wa": "wa"}[channel]
 	return f"{prefix}-{unique_name('id')}@{DOMAINS[channel]}"
 
 
@@ -35,8 +35,8 @@ class TestSyntheticContactEmail(FrappeTestCase):
 		self.assertFalse(is_synthetic_contact_email("wa-support@example.com"))
 		self.assertFalse(is_synthetic_contact_email("c-ops@example.com"))
 		self.assertFalse(is_synthetic_contact_email("person@example.com"))
-		self.assertFalse(is_synthetic_contact_email("person@notinchaa.invalid"))
-		self.assertFalse(is_synthetic_contact_email("person@wa.inchaa.invalid.example.com"))
+		self.assertFalse(is_synthetic_contact_email("person@notstratos.invalid"))
+		self.assertFalse(is_synthetic_contact_email("person@wa.stratos.invalid.example.com"))
 		self.assertEqual(customer_facing_email("wa-support@example.com"), "wa-support@example.com")
 		self.assertEqual(customer_facing_email(_address("wa")), "")
 		real = unique_email("beside-technical")

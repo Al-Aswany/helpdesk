@@ -45,15 +45,15 @@ class TestSlaFulfilledCard(FrappeTestCase):
         self.assertEqual(card["value"], 100)
 
     def test_trend_plots_sla_fulfilled_as_percentage(self):
-        with self.freeze_time("2031-03-12 10:00:00"):
-            for subject, agreement_status in (
-                ("Answered in time", "Fulfilled"),
-                ("Answered late", "Failed"),
-            ):
-                ticket = self.make_assigned_ticket(subject, status="Closed")
-                frappe.db.set_value(
-                    "HD Ticket", ticket.name, "agreement_status", agreement_status
-                )
+        for subject, agreement_status in (
+            ("Answered in time", "Fulfilled"),
+            ("Answered late", "Failed"),
+        ):
+            ticket = self.make_assigned_ticket(subject, status="Closed")
+            frappe.db.sql(
+                "UPDATE `tabHD Ticket` SET creation = %s, agreement_status = %s WHERE name = %s",
+                ("2031-03-12 10:00:00", agreement_status, ticket.name),
+            )
 
         filters = frappe._dict(
             from_date="2031-03-12", to_date="2031-03-12", agent=AGENT
@@ -85,16 +85,22 @@ class TestNumberCardDelta(FrappeTestCase):
     def setUp(self):
         self.agent = create_agent(unique_email("dashboard-delta-agent")).name
 
+    def _make_at(self, when: str, subject: str, status: str | None = None):
+        ticket = make_assigned_ticket(self.agent, subject, status=status)
+        frappe.db.sql(
+            "UPDATE `tabHD Ticket` SET creation = %s WHERE name = %s",
+            (when, ticket.name),
+        )
+        return ticket
+
     def test_cards_show_no_change_without_a_previous_period(self):
-        with self.freeze_time("2031-05-10 10:00:00"):
-            make_assigned_ticket(self.agent, "Only ticket", status="Closed")
+        self._make_at("2031-05-10 10:00:00", "Only ticket", status="Closed")
 
         for card in get_number_cards(self.agent, "2031-05-10", "2031-05-10").values():
             self.assertIsNone(card["delta"], card["title"])
 
     def test_averages_show_no_data_for_an_empty_period(self):
-        with self.freeze_time("2031-08-09 10:00:00"):
-            make_assigned_ticket(self.agent, "Only yesterday", status="Closed")
+        self._make_at("2031-08-09 10:00:00", "Only yesterday", status="Closed")
 
         cards = get_number_cards(self.agent, "2031-08-10", "2031-08-10")
         tickets = cards.pop(_("Tickets"))
@@ -105,11 +111,9 @@ class TestNumberCardDelta(FrappeTestCase):
             self.assertIsNone(card["delta"], card["title"])
 
     def test_ticket_count_changes_against_the_previous_period(self):
-        with self.freeze_time("2031-06-09 10:00:00"):
-            make_assigned_ticket(self.agent, "Yesterday")
-        with self.freeze_time("2031-06-10 10:00:00"):
-            make_assigned_ticket(self.agent, "Today")
-            make_assigned_ticket(self.agent, "Today again")
+        self._make_at("2031-06-09 10:00:00", "Yesterday")
+        self._make_at("2031-06-10 10:00:00", "Today")
+        self._make_at("2031-06-10 10:00:00", "Today again")
 
         cards = get_number_cards(self.agent, "2031-06-10", "2031-06-10")
         tickets = cards[_("Tickets")]
@@ -119,8 +123,7 @@ class TestNumberCardDelta(FrappeTestCase):
     def test_previous_period_has_as_many_days_as_this_one(self):
         # sep 8-9 should be compared with sep 6-7
         for day in ("2031-09-06", "2031-09-07", "2031-09-08"):
-            with self.freeze_time(f"{day} 10:00:00"):
-                make_assigned_ticket(self.agent, f"Raised {day}")
+            self._make_at(f"{day} 10:00:00", f"Raised {day}")
 
         cards = get_number_cards(self.agent, "2031-09-08", "2031-09-09")
         tickets = cards[_("Tickets")]
@@ -128,10 +131,8 @@ class TestNumberCardDelta(FrappeTestCase):
         self.assertEqual(tickets["delta"], -50)
 
     def test_zero_hour_previous_average_still_compares(self):
-        with self.freeze_time("2031-07-09 10:00:00"):
-            earlier = make_assigned_ticket(self.agent, "Answered at once")
-        with self.freeze_time("2031-07-10 10:00:00"):
-            later = make_assigned_ticket(self.agent, "Answered later")
+        earlier = self._make_at("2031-07-09 10:00:00", "Answered at once")
+        later = self._make_at("2031-07-10 10:00:00", "Answered later")
         frappe.db.set_value("HD Ticket", earlier.name, "first_response_time", 0)
         frappe.db.set_value("HD Ticket", later.name, "first_response_time", 7200)
 
@@ -293,9 +294,12 @@ class TestTicketsByChannel(FrappeTestCase):
         self.assertNotIn(self.other, self.agent)
 
     def test_source_channel_wins_over_portal_and_email(self):
+        from helpdesk.api.channel import ticket_channel_field
+
+        source_field = ticket_channel_field()
         self.assertTrue(
-            frappe.db.has_column("HD Ticket", "inchaa_source_channel"),
-            "HD Ticket.inchaa_source_channel is required for channel slices",
+            source_field and frappe.db.has_column("HD Ticket", source_field),
+            "Configured helpdesk_ticket_channel_field column is required for channel slices",
         )
         for _ in range(3):
             self.make(f"{self.day} 10:00:00", "WhatsApp", 0)
@@ -308,7 +312,7 @@ class TestTicketsByChannel(FrappeTestCase):
             self.make(f"{self.day} 12:00:00", "Messenger", 1)
         self.make(f"{self.day} 13:00:00", "", 1)
         self.make(f"{self.day} 13:05:00", None, 1)
-        self.make(f"{self.day} 14:00:00", "Inchaa Platform", 1)
+        self.make(f"{self.day} 14:00:00", "Web Chat", 1)
         self.make(f"{self.day} 15:00:00", "Phone", 0)
         self.make("2034-04-01 23:59:59", "Should Not Appear", 0)
         self.make(f"{self.day} 16:00:00", "WhatsApp", 0, team=self.other_team)
@@ -322,7 +326,7 @@ class TestTicketsByChannel(FrappeTestCase):
                 "Instagram": 2,
                 "Messenger": 2,
                 "Portal": 2,
-                "Inchaa Platform": 1,
+                "Web Chat": 1,
                 "Phone": 1,
             },
         )
@@ -333,7 +337,7 @@ class TestTicketsByChannel(FrappeTestCase):
         self.make(f"{self.day} 10:00:00", "WhatsApp", 0)
         self.make("2034-04-01 23:59:59", "Instagram", 0)
         self.make("2034-04-03 00:00:00", "Messenger", 0)
-        self.make(f"{self.day} 10:00:00", "Inchaa Platform", 0, team=self.other_team)
+        self.make(f"{self.day} 10:00:00", "Web Chat", 0, team=self.other_team)
 
         self.assert_counts(
             self.chart(team=self.team),
@@ -381,21 +385,27 @@ class TestTicketsByChannel(FrappeTestCase):
         self.make(f"{self.day} 12:00:00", None, 1)
         self.make(f"{self.day} 13:00:00", None, 0)
         with patch(
-            "helpdesk.api.dashboard._hd_ticket_has_source_channel",
-            return_value=False,
+            "helpdesk.api.dashboard._ticket_channel_column",
+            return_value=None,
         ):
             chart = self.chart(team=self.team)
         self.assert_counts(chart, {"Portal": 2, "Email": 2})
 
     def make(self, when, channel, portal, team=None, agent=None):
-        with self.freeze_time(when):
-            ticket = make_ticket(subject="Channel chart", via_customer_portal=portal)
+        from helpdesk.api.channel import ticket_channel_field
+
+        ticket = make_ticket(subject="Channel chart", via_customer_portal=portal)
         values = {"agent_group": team or self.team}
         if agent:
             values["_assign"] = json.dumps([agent])
-        if channel is not None:
-            values["inchaa_source_channel"] = channel
+        source_field = ticket_channel_field()
+        if channel is not None and source_field and frappe.db.has_column("HD Ticket", source_field):
+            values[source_field] = channel
         frappe.db.set_value("HD Ticket", ticket.name, values, update_modified=False)
+        frappe.db.sql(
+            "UPDATE `tabHD Ticket` SET creation = %s WHERE name = %s",
+            (when, ticket.name),
+        )
         return ticket
 
     def chart(self, team=None, agent=None, user=None):

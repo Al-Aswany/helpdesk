@@ -1,11 +1,14 @@
 // Verified non-routable identity domains. A local part such as "wa-" or "c-"
 // on any other domain is a customer mailbox and stays visible.
 const SYNTHETIC_CONTACT_DOMAINS = new Set([
-  "platform.inchaa.invalid",
-  "fb.inchaa.invalid",
-  "ig.inchaa.invalid",
-  "wa.inchaa.invalid",
+  "portal.stratos.invalid",
+  "fb.stratos.invalid",
+  "ig.stratos.invalid",
+  "wa.stratos.invalid",
 ]);
+
+const STRATOS_SUBDOMAIN_PATTERN =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.stratos\.invalid$/;
 
 function bareEmail(address: string | null | undefined): string {
   let text = (address || "").trim().toLowerCase();
@@ -21,7 +24,11 @@ export function isSyntheticContactEmail(
   const email = bareEmail(address);
   const at = email.indexOf("@");
   if (at <= 0 || at !== email.lastIndexOf("@")) return false;
-  return SYNTHETIC_CONTACT_DOMAINS.has(email.slice(at + 1).replace(/\.$/, ""));
+  const domain = email.slice(at + 1).replace(/\.$/, "");
+  return (
+    SYNTHETIC_CONTACT_DOMAINS.has(domain) ||
+    STRATOS_SUBDOMAIN_PATTERN.test(domain)
+  );
 }
 
 export function customerFacingEmail(
